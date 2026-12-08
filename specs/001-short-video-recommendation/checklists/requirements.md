@@ -40,4 +40,5 @@
 - Iteration 3: User changed scale to option B, a pilot with real creators, up to about 1,000 using it at once, to be revisited based on pilot results. Added FR-029 to FR-032 (accounts, terms and privacy, account deletion, admin view of daily updates) and SC-010 and SC-011 (availability, retention). SC-009 updated.
   - FR-001 marker (source platforms) still waiting on the user. All other items pass.
 - Iteration 4: User chose YouTube Shorts only (Q3: A), with other platforms possibly added later. FR-001, FR-021, Story 2 and Assumptions updated; sound trends noted as limited. No markers remain. All items pass; spec ready for `/speckit-plan`.
+- Iteration 5 (2026-12-09): Review with the user. (1) Daily update fixed to one UTC day, available by 00:00 UTC instead of 08:00 local time: SC-001, FR-001 and FR-008 updated, and a UTC-day assumption added. (2) Recent activity counts more: FR-013, FR-021 and Story 2 scenario 1 updated. (3) Reset keeps niches: Story 4 Independent Test and scenario 5 now match FR-027. No markers remain. All items pass.
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`

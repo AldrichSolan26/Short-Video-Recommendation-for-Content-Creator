@@ -42,7 +42,7 @@ A creator opens a "Trends" screen that lists what is popular today as topics and
 
 **Acceptance Scenarios**:
 
-1. **Given** the latest daily update has finished, **When** a creator opens "Trends", **Then** they see today's top trending topics and hashtags (and sounds, where available), ranked by popularity.
+1. **Given** the latest daily update has finished, **When** a creator opens "Trends", **Then** they see today's top trending topics and hashtags (and sounds, where available), ranked by popularity, with recent days counting more than earlier days.
 2. **Given** a trend was more popular today than in the previous update, **When** it is listed, **Then** it is labelled "rising"; if less popular, "falling"; if it did not appear before, "new".
 3. **Given** a creator chose a niche, **When** they filter "Trends" by their niche, **Then** only trends from that niche are shown.
 4. **Given** a creator opens a trend, **When** the trend page loads, **Then** they see its top videos, which play in the same full-screen feed, and its popularity for each of the last 7 days, or for as many days as are available.
@@ -72,7 +72,7 @@ A first-time creator is asked to pick one or more niches from a list of topics, 
 
 **Why this priority**: Niche choice makes the feed relevant from the first video. Story 1 can still be tested without it, using a fixed niche or none, so it comes after the core feed, trends and saving.
 
-**Independent Test**: As a new creator, pick "Fitness" and check that at least half of the first 10 videos are fitness videos. Mark a video "Not interested" and check that its original creator does not appear in the next 20 videos. Reset and check that the feed returns to the new-creator experience.
+**Independent Test**: As a new creator, pick "Fitness" and check that at least half of the first 10 videos are fitness videos. Mark a video "Not interested" and check that its original creator does not appear in the next 20 videos. Reset and check that the feed starts fresh from the creator's chosen niches, as it did for a new creator, without asking for niches again.
 
 **Acceptance Scenarios**:
 
@@ -80,7 +80,7 @@ A first-time creator is asked to pick one or more niches from a list of topics, 
 2. **Given** a creator picked niches, **When** the feed starts, **Then** at least half of the first 10 videos are from those niches.
 3. **Given** a creator skipped niche selection, **When** the feed starts, **Then** the first 10 videos are today's most popular videos covering at least 4 different topics.
 4. **Given** a video is playing, **When** the creator marks it "Not interested", **Then** the feed moves on and that video's original creator does not appear in the creator's next 20 videos.
-5. **Given** a creator chooses to reset recommendations and confirms, **When** the feed reloads, **Then** their watch history and learned interests are cleared. Their saved "Ideas" are kept.
+5. **Given** a creator chooses to reset recommendations and confirms, **When** the feed reloads, **Then** their watch history and learned interests are cleared. Their saved "Ideas" and chosen niches are kept.
 
 ---
 
@@ -116,14 +116,14 @@ A creator can always see when the content was last updated. If today's update ha
 
 **Daily collection of popular content**
 
-- **FR-001**: System MUST collect short videos that are currently popular on YouTube Shorts once every day. The way sources are collected MUST allow more platforms to be added later without changing what creators see.
+- **FR-001**: System MUST collect short videos that are currently popular on YouTube Shorts once every day, at the same fixed time each day, so that each update is available by 00:00 UTC (see SC-001). The way sources are collected MUST allow more platforms to be added later without changing what creators see.
 - **FR-002**: System MUST only collect content in ways the source platform permits, and MUST NOT present collected videos as the app's own: every video MUST credit its original creator and link to the original post.
 - **FR-003**: For each collected video, System MUST record its source platform, original link, original creator, caption, topics, hashtags, sound (where the source provides it), length, publish date, view count, like count and the date of collection.
 - **FR-004**: System MUST collect only videos published within the last 30 days, so the catalog reflects what is popular now.
 - **FR-005**: System MUST record each video's and each trend's popularity for every daily update and keep at least the last 30 days, so that day-to-day change and 7-day history can be shown.
 - **FR-006**: System MUST treat a daily update that fails, or that returns fewer than half the usual number of videos, as failed, keep the last successful update in use, and record the failure.
 - **FR-007**: System MUST remove videos that are no longer available at their source from the feed and trends at the next daily update.
-- **FR-008**: System MUST show the date and time of the last successful update on the feed and "Trends" screens, and a notice when the content is not from today.
+- **FR-008**: System MUST show the date and time of the last successful update on the feed and "Trends" screens, in the creator's local time, and a notice when the content is not from today's update.
 
 **Feed and playback**
 
@@ -134,7 +134,7 @@ A creator can always see when the content was last updated. If today's update ha
 
 **Recommendations**
 
-- **FR-013**: System MUST build each creator's "For You" feed from videos in the latest daily update, ordered by a combination of how popular and fast-growing each video is and how well it matches the creator's niches and past behavior.
+- **FR-013**: System MUST build each creator's "For You" feed from videos in the latest daily update, ordered by a combination of how popular and fast-growing each video is and how well it matches the creator's niches and past behavior. Recent growth MUST count more than older growth, and a creator's recent behavior MUST count more than their older behavior, so the feed follows what is taking off now and how the creator's tastes change.
 - **FR-014**: System MUST learn from these creator signals, from strongest to weakest: saves (strong positive); "Not interested" (strong negative); watching to the end or rewatching (positive); watching briefly (weak negative); skipping within 2 seconds (negative).
 - **FR-015**: System MUST update the feed within the same session, so behavior in one batch of videos influences the next batch.
 - **FR-016**: System MUST include roughly 1 in 10 videos from outside the creator's niches, so creators can spot trends crossing over from other niches.
@@ -145,7 +145,7 @@ A creator can always see when the content was last updated. If today's update ha
 
 **Trends**
 
-- **FR-021**: System MUST provide a "Trends" screen listing today's top trending topics and hashtags, plus sounds where the source provides sound information, ranked by popularity, for all niches or filtered to one niche.
+- **FR-021**: System MUST provide a "Trends" screen listing today's top trending topics and hashtags, plus sounds where the source provides sound information, ranked by popularity with recent days counting more than earlier days, for all niches or filtered to one niche.
 - **FR-022**: System MUST label each trend "new", "rising" or "falling" by comparing its popularity in the latest update with the previous update.
 - **FR-023**: System MUST let creators open a trend to see its top videos in the full-screen feed and its popularity for each of the last 7 days, or as many days as are available.
 
@@ -180,7 +180,7 @@ A creator can always see when the content was last updated. If today's update ha
 
 ### Measurable Outcomes
 
-- **SC-001**: On at least 95% of days, a new daily update is available by 08:00 in the project's local time zone.
+- **SC-001**: On at least 95% of days, a new daily update is available by 00:00 UTC.
 - **SC-002**: Every video in a creator's "For You" feed comes from one of the last 2 successful daily updates, apart from the "seen every video" fallback.
 - **SC-003**: For 95% of app opens, the first video starts playing within 2 seconds, and for 95% of swipes, the next video starts within 1 second.
 - **SC-004**: For creators who chose a niche, at least 60% of their first 20 videos are from that niche.
@@ -199,6 +199,7 @@ A creator can always see when the content was last updated. If today's update ha
 - Pilot creators must meet the minimum age stated in the app's terms.
 - Users of the app do not upload videos. All videos come from the daily collection of popular content.
 - Each daily update collects roughly 500 to 2,000 popular videos.
+- A "day" is one UTC day: "today's update" is the update available at the most recent 00:00 UTC, and "the previous update" is the one before it, 24 hours earlier. Dates and times are recorded in UTC and shown to creators in their own local time.
 - The app keeps only the details listed in FR-003, not its own copies of the videos.
 - The only source for this feature is YouTube Shorts, collected through YouTube's official access for developers and within its terms. TikTok, Instagram Reels and other platforms may be added as separate features once the pilot proves itself.
 - "Popular" means ranked highly by YouTube's own popularity measures at the time of collection, adjusted by the app for growth since the previous day.
