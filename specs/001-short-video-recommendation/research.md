@@ -165,7 +165,8 @@ Memory: ~1 KB per entry × 2,000 × 2 batches ≈ 4 MB in Redis, plus ≈ 4 MB p
 views_gained[d] = views[d] − views[d+1]            (first sighting: views ÷ max(1, days_since_published))
 trending_score  = Σ_{d=0..6} max(0, views_gained[d]) × 0.5^(d / HALF_LIFE_DAYS)     HALF_LIFE_DAYS = 2
 trend_norm      = percentile rank of trending_score within the batch  (0..1)
-growth_pct      = (views[0] − views[1]) / max(1, views[1] − views[2])  − 1      (null on first or second sighting)
+views_gained_24h = views_gained[0]                  (shown as "+N views since the previous update")
+growth_pct      = views_gained[0] / views[1]       (null on first sighting, i.e. no previous update to compare with)
 ```
 
 Extra features stored in `video_snapshots.features` (JSONB) for a later ML ranker: `score_hl1`, `score_hl2`, `score_hl4`, `like_rate = likes/views` (null if likes are hidden), `age_days`, `views_gained_24h`.

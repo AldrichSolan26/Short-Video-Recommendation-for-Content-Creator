@@ -1,113 +1,315 @@
-# Implementation Plan: [FEATURE]
+# Implementation Plan: Daily Trending Short-Video Feed for Content Creators
 
-**Branch**: `[###-feature-name]` | **Date**: 2026-12-10 | **Spec**: [link]
+**Branch**: `001-short-video-recommendation` | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `/specs/[###-feature-name]/spec.md`
+**Input**: Feature specification from `specs/001-short-video-recommendation/spec.md`, plus [pipeline.md](pipeline.md) and [pending-changes.md](pending-changes.md).
 
-**Note**: This template is filled in by the `/speckit-plan` command; its definition describes the execution workflow.
+**Phase 1 artifacts**: [research.md](research.md) · [data-model.md](data-model.md) · [contracts/openapi.yaml](contracts/openapi.yaml) · [quickstart.md](quickstart.md)
 
 ## Summary
 
-[Extract from feature spec: primary requirement + technical approach from research]
+Content creators open a mobile-first PWA and swipe through a full-screen vertical feed of YouTube Shorts that are popular **today**, ordered for their niche and learning from what they watch, skip and save. They can also see rising topics and hashtags, save ideas with notes, steer the feed, and always see how fresh the data is.
+
+Technical approach:
+
+- **Daily batch (Celery, 23:00 UTC)**: a collector built on the Adapter Pattern (`BaseCollectorAdapter` → `YouTubeShortsAdapter`) uses ≈ 16–20 `search.list` calls and batched `videos.list` calls (50 IDs per call) to stay at ≈ 2,000 of the 10,000 daily quota units. It refreshes, scores (time decay, half-life 2 days), assigns niches and builds trends, then **activates the batch atomically**, or marks it `failed` (error, deadline, or fewer than 50% of the 7-batch average) and keeps the last successful batch live.
+- **Live feed (FastAPI)**: the full active catalog (≤ 2,000 videos) is held in Redis and mirrored in each API worker's memory, so `/feed` generates, scores and re-ranks candidates in < 50 ms. A linear ranking formula combines decayed popularity, niche match and a time-decayed interest profile that `/events/batch` updates synchronously, so the next page reflects in-session behavior. A greedy re-ranker enforces the hard rules (max 2 same creator, max 5 same topic, 1-in-10 exploration, cold-start ≥ 4 topics, 20-video creator block) and fallback tiers for exhausted catalogs.
+- **Client (Next.js 15)**: Swiper 11 vertical feed with a pool of YouTube IFrame players. The current video plays and `index + 1` / `index + 2` are preloaded paused, so a swipe starts the next video in < 1 s.
+- **Accounts**: Auth.js v5 (e-mail/password + Google) in Next.js; FastAPI owns users and issues its own JWT Bearer tokens.
 
 ## Technical Context
 
-<!--
-  ACTION REQUIRED: Replace the content in this section with the technical details
-  for the project. The structure here is presented in advisory capacity to guide
-  the iteration process.
--->
+**Language/Version**: Python 3.12 (backend, worker); TypeScript 5 on Node.js 22 LTS (frontend)
 
-**Language/Version**: [e.g., Python 3.11, Swift 5.9, Rust 1.75 or NEEDS CLARIFICATION]
+**Primary Dependencies**:
+- Backend: FastAPI 0.115, SQLAlchemy 2.0 (async, `asyncpg`), Alembic, Pydantic v2 + `pydantic-settings`, Celery 5.4 (+ Beat), `redis-py` 5 (asyncio), `httpx`, `google-auth` (ID-token checks), `PyJWT`, `argon2-cffi`, `msgpack`, `structlog`
+- Frontend: Next.js 15 (App Router), React 19, Tailwind CSS v4, Swiper.js 11, YouTube IFrame Player API, Auth.js v5 (`next-auth@5`), `openapi-typescript` + `openapi-fetch`, TanStack Query 5, Serwist (PWA)
+- External: YouTube Data API v3 (API key), Google OAuth 2.0 / OpenID Connect
 
-**Primary Dependencies**: [e.g., FastAPI, UIKit, LLVM or NEEDS CLARIFICATION]
+**Storage**: PostgreSQL 16 (system of record; JSONB for `saved_ideas.snapshot_metadata`, `interest_profiles.weights`, snapshot features; `TEXT[]` for hashtags). Redis 7.4 (active catalog in RAM, 7-day watch history, 20-video creator blocklist, feed sessions, profile cache, rate limits, quota ledger; DB 1 = Celery broker). No video files are stored.
 
-**Storage**: [if applicable, e.g., PostgreSQL, CoreData, files or N/A]
+**Testing**: pytest + pytest-asyncio, testcontainers, respx, schemathesis (contract), Playwright (E2E, mobile projects), k6 (1,000 VUs). Details in [quickstart.md §6](quickstart.md#6-automated-test-plans).
 
-**Testing**: [e.g., pytest, XCTest, cargo test or NEEDS CLARIFICATION]
+**Target Platform**: Mobile browsers (iOS Safari 16.4+, Android Chrome 120+) as an installable PWA, desktop browsers with the same screens. Backend as Linux containers (API, worker, beat, frontend) on any Docker-capable host in one region.
 
-**Target Platform**: [e.g., Linux server, iOS 15+, WASM or NEEDS CLARIFICATION]
+**Project Type**: Web application — modular monolith with `frontend/` and `backend/`.
 
-**Project Type**: [e.g., library/cli/web-service/mobile-app/compiler/desktop-app or NEEDS CLARIFICATION]
+**Performance Goals**: first video plays ≤ 2 s and next video ≤ 1 s after a swipe for 95% of cases (SC-003); `/feed` ranking (candidates + scoring + re-ranking) p95 < 50 ms; `/feed` response p95 < 150 ms; `/events/batch` p95 < 100 ms; 1,000 concurrent creators (SC-009). Expected load at 1,000 CCU: ≈ 15 `/feed` req/s, ≈ 25 `/events/batch` req/s.
 
-**Performance Goals**: [domain-specific, e.g., 1000 req/s, 10k lines/sec, 60 fps or NEEDS CLARIFICATION]
+**Constraints**: YouTube Data API 10,000 units/day (budget ≈ 2,150 per run, one retry possible); daily batch available by 00:00 UTC on ≥ 95% of days (SC-001); playback only via the official YouTube IFrame player; stored API data refreshed or deleted within 30 days; personal data deleted within 30 days of account deletion (FR-031); 99% monthly availability (SC-010).
 
-**Constraints**: [domain-specific, e.g., <200ms p95, <100MB memory, offline-capable or NEEDS CLARIFICATION]
+**Scale/Scope**: pilot with up to 1,000 concurrent creators; 500–2,000 videos per daily batch (seed data: 600/day); 8 niches + "General"; 30 days of snapshots; 5 user stories, ≈ 12 screens (sign-in, sign-up, forgot/reset password, terms, onboarding, feed, trends, trend detail, ideas, settings, admin).
 
-**Scale/Scope**: [domain-specific, e.g., 10k users, 1M LOC, 50 screens or NEEDS CLARIFICATION]
+No `NEEDS CLARIFICATION` items remain: the stack was fixed by the product owner, and all design unknowns are resolved in [research.md](research.md).
 
 ## Constitution Check
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-[Gates determined based on constitution file]
+`.specify/memory/constitution.md` is still the **unfilled template**: it defines no principles, so no constitutional gate can fail. Until a constitution is ratified (`/speckit-constitution`), this plan applies provisional gates taken from the spec's own hard requirements:
+
+| Gate | Source | Pre-research | Post-design |
+|---|---|---|---|
+| G1. Source compliance: official API only, credit + original link, official player, stored data refresh | FR-002, Assumptions | PASS | PASS — research R-02, R-03, R-16, R-17. Open item: policy review of the info panel and gesture layer (R-16), tracked as a release blocker, not a design gap |
+| G2. Privacy: terms acceptance, reset keeps ideas/niches, full deletion within 30 days | FR-027, FR-030, FR-031 | PASS | PASS — research R-14, R-18; data-model cascades |
+| G3. Every user story is testable on its own with seeded data, no quota | Spec "Independent Test" | PASS | PASS — fixture adapter + `seed_demo_data`, quickstart §5 |
+| G4. Hard recommendation rules are deterministic and unit-testable | FR-016 – FR-020, SC-008 | PASS | PASS — greedy constrained re-ranker (R-10), impression-based blocklist (R-12) |
+| G5. Never show half-published data; keep last good batch | FR-006, pipeline step 9 | PASS | PASS — batch state machine + atomic activation (R-05) |
+| G6. Simplicity: no extra services beyond the fixed stack | Pilot scope | PASS | PASS — no message bus, search engine or ML service; see Complexity Tracking |
+
+**Result**: PASS. Recommendation: ratify a constitution before `/speckit-tasks` so later features have binding gates.
+
+## Architecture
+
+### Components
+
+```mermaid
+flowchart LR
+    subgraph Client["frontend/ (Next.js 15 PWA)"]
+        UI[App Router screens] --> Feed[FeedSwiper + PlayerPool]
+        UI --> AuthJS[Auth.js v5]
+        Feed --> EQ[EventQueue]
+    end
+
+    subgraph API["backend/ FastAPI (modular monolith)"]
+        AUTH[auth] --- ME[users / me]
+        FEEDM[recommendation] --- EVT[events]
+        TR[trends] --- IDEAS[ideas]
+        ADM[admin]
+        CAT[catalog cache mirror]
+    end
+
+    subgraph Worker["backend/ Celery 5.4 worker + beat"]
+        PIPE[ingestion pipeline] --> ADP[BaseCollectorAdapter]
+        ADP --> YT[YouTubeShortsAdapter]
+        ADP --> FX[FixtureCollectorAdapter]
+        ACT[activation] 
+        MNT[maintenance]
+    end
+
+    AuthJS -- "/auth/* (server-side)" --> AUTH
+    UI -- "Bearer JWT" --> API
+    EQ -- "/events/batch" --> EVT
+    Feed -- "IFrame" --> YTP[(YouTube player)]
+    YT -- "Data API v3" --> YTA[(YouTube API)]
+    API <--> PG[(PostgreSQL 16)]
+    API <--> RD[(Redis 7.4)]
+    Worker <--> PG
+    Worker <--> RD
+    PIPE --> ACT
+```
+
+### Module boundaries (backend)
+
+Each module under `backend/app/modules/` owns its models, schemas, service and router. Modules talk through service interfaces, never through each other's tables, except read-only use of `catalog` by `recommendation`, `trends` and `ideas`.
+
+| Module | Owns | Depends on |
+|---|---|---|
+| `auth` | `users`, `auth_identities`, `refresh_tokens`, `password_reset_tokens` | — |
+| `users` | `/me`, `/me/niches`, reset, deletion, `user_niches`, `account_deletion_log` | `auth`, `events`, `recommendation` (reset hooks) |
+| `niches` | `niches` | — |
+| `catalog` | `videos`, `video_snapshots`, `ingestion_batches`, Redis catalog keys, in-process mirror, freshness | `niches` |
+| `ingestion` | pipeline steps, adapters, scoring, niche classifier, validation, activation, Celery tasks | `catalog`, `trends` |
+| `trends` | `trends`, `trend_snapshots`, trend builder, `/trends` | `catalog` |
+| `recommendation` | candidate tiers, scorer, re-ranker, cold start, blocklist, watch history, interest profile, feed sessions, `/feed` | `catalog`, `users` |
+| `events` | `viewing_events`, `/events/batch` | `recommendation` (profile/history/blocklist updates) |
+| `ideas` | `saved_ideas`, snapshot builder, `/ideas` | `catalog`, `trends`, `recommendation` (save signal) |
+| `admin` | `/admin/health` | all (read-only) |
+
+### Key flows
+
+**Daily batch (23:00 UTC)** — details in [research.md R-01 – R-07, R-13](research.md):
+
+```text
+acquire lock:ingestion → create batch(running)
+ → refresh: videos.list for videos in the last 7 batches (mark missing → unavailable)
+ → discover: 2 search.list per niche + 2–4 cross-niche (≈ 16–20 calls)
+ → enrich: videos.list × 50 IDs → Shorts filter → hashtags → FR-003 fields
+ → snapshot + views_gained + trending_score (half-life 2 d) + features
+ → assign niches → select catalog (top 1,500, ≥ 40 per niche)
+ → validate (≥ 50% of 7-batch average) ──fail──▶ batch(failed), keep previous, stop
+ → build trends + labels → batch(ready)
+ → activate: load Redis keys → PG txn (old→retired, new→active) → Redis pointer swap + PUBLISH
+23:30 retry if failed · 23:55 deadline → failed · 00:15 cleanup · 01:00 saved-snapshot refresh
+```
+
+**Feed request** — [research.md R-06, R-08 – R-12](research.md):
+
+```text
+GET /feed → auth → ensure mirror == catalog:active
+ → load profile (Redis), niches, seen ZSET, blocklist, session state
+ → candidate tiers 1–5 → score (0.45 trend + 0.30 affinity + 0.20 niche + 0.05 recency)
+ → greedy re-rank (creator ≤ 2, topic ≤ 5, exploration at p mod 10 == 7, niche share ≥ 6/10, cold start ≥ 4 topics)
+ → store served IDs + session tail → respond {session_id, items, freshness}
+```
+
+**In-session learning** — `POST /events/batch` → dedupe → insert events → update profile (Redis + PG), seen ZSET, impression counter, blocklist → return `blocked_channel_ids`, `refresh_recommended`. The client fetches the next page when 3 items remain, so the next batch of videos uses the updated profile (FR-015).
+
+**Client playback** — [research.md R-15](research.md): Swiper (vertical, virtual) + a pool of ≤ 4 YouTube players for `index − 1 … index + 2`; `index + 1` and `index + 2` preloaded muted and paused; loop in code; gesture layer for tap/swipe; Retry state after 6 s without load.
 
 ## Project Structure
 
 ### Documentation (this feature)
 
 ```text
-specs/[###-feature]/
-├── plan.md              # This file (/speckit-plan command output)
-├── research.md          # Phase 0 output (/speckit-plan command)
-├── data-model.md        # Phase 1 output (/speckit-plan command)
-├── quickstart.md        # Phase 1 output (/speckit-plan command)
-├── contracts/           # Phase 1 output (/speckit-plan command)
-└── tasks.md             # Phase 2 output (/speckit-tasks command - NOT created by /speckit-plan)
+specs/001-short-video-recommendation/
+├── spec.md              # Feature specification
+├── pipeline.md          # Draft pipeline notes (input; superseded where research.md R-21 says)
+├── pending-changes.md   # Open product questions
+├── plan.md              # This file
+├── research.md          # Phase 0 output
+├── data-model.md        # Phase 1 output
+├── quickstart.md        # Phase 1 output
+├── contracts/
+│   └── openapi.yaml     # Phase 1 output — REST API contract (OpenAPI 3.1)
+├── checklists/
+│   └── requirements.md
+└── tasks.md             # Phase 2 output (/speckit-tasks — not created here)
 ```
 
 ### Source Code (repository root)
-<!--
-  ACTION REQUIRED: Replace the placeholder tree below with the concrete layout
-  for this feature. Delete unused options and expand the chosen structure with
-  real paths (e.g., apps/admin, packages/something). The delivered plan must
-  not include Option labels.
--->
 
 ```text
-# [REMOVE IF UNUSED] Option 1: Single project (DEFAULT)
-src/
-├── models/
-├── services/
-├── cli/
-└── lib/
+docker-compose.yml                    # PostgreSQL 16, Redis 7.4, Mailpit (local only)
 
-tests/
-├── contract/
-├── integration/
-└── unit/
-
-# [REMOVE IF UNUSED] Option 2: Web application (when "frontend" + "backend" detected)
 backend/
-├── src/
-│   ├── models/
-│   ├── services/
-│   └── api/
+├── pyproject.toml                    # uv-managed; Python 3.12
+├── alembic.ini
+├── alembic/versions/                 # migrations incl. niches seed data
+├── app/
+│   ├── main.py                       # FastAPI app, routers under /api/v1, error handlers
+│   ├── cli.py                        # `ingest --now`, dev helpers (mark-seen, mark-unavailable, freeze-time)
+│   ├── core/
+│   │   ├── config.py                 # pydantic-settings (RANKING_WEIGHTS, CATALOG_MAX, QUOTA_SOFT_LIMIT, ...)
+│   │   ├── errors.py                 # AppError → {error_code, message, details}
+│   │   ├── security.py               # JWT issue/verify, Argon2id, current_user / require_admin deps
+│   │   ├── clock.py                  # injectable UTC clock (tests, freeze-time)
+│   │   ├── ratelimit.py
+│   │   └── logging.py                # structlog JSON
+│   ├── db/
+│   │   ├── base.py                   # DeclarativeBase, UUIDv7 mixin, timestamps
+│   │   └── session.py                # async engine/session
+│   ├── redis/
+│   │   ├── client.py
+│   │   └── keys.py                   # every key name from data-model.md §7
+│   ├── modules/
+│   │   ├── auth/                     # models.py, schemas.py, service.py, google.py, router.py
+│   │   ├── users/                    # me, niches, reset, deletion
+│   │   ├── niches/
+│   │   ├── catalog/
+│   │   │   ├── models.py             # Video, VideoSnapshot, IngestionBatch
+│   │   │   ├── cache.py              # Redis loader + in-process CatalogMirror
+│   │   │   └── freshness.py
+│   │   ├── ingestion/
+│   │   │   ├── adapters/
+│   │   │   │   ├── base.py           # BaseCollectorAdapter, CollectedVideo, NicheQuery
+│   │   │   │   ├── youtube_shorts.py # YouTubeShortsAdapter
+│   │   │   │   ├── fixture.py        # FixtureCollectorAdapter (seed + tests)
+│   │   │   │   └── registry.py
+│   │   │   ├── quota.py              # QuotaLedger (Pacific-time quota day)
+│   │   │   ├── pipeline.py           # step orchestration
+│   │   │   ├── niche_classifier.py
+│   │   │   ├── scoring.py            # time decay, normalisation, features
+│   │   │   ├── selection.py          # catalog top-N with niche floor
+│   │   │   ├── validation.py         # 50%-of-average rule
+│   │   │   ├── activation.py         # atomic activation + reconciler
+│   │   │   └── tasks.py              # Celery tasks
+│   │   ├── trends/                   # models.py, builder.py, service.py, router.py
+│   │   ├── recommendation/
+│   │   │   ├── candidates.py         # fallback tiers 1–5
+│   │   │   ├── scorer.py
+│   │   │   ├── reranker.py           # hard rules, exploration, niche share
+│   │   │   ├── cold_start.py
+│   │   │   ├── history.py            # 7-day seen ZSET
+│   │   │   ├── blocklist.py          # 20-impression creator block
+│   │   │   ├── profile.py            # interest profile, lazy decay, signal weights
+│   │   │   ├── session.py            # feed session state
+│   │   │   └── router.py             # GET /feed
+│   │   ├── events/                   # models.py, service.py, router.py (POST /events/batch)
+│   │   ├── ideas/                    # models.py, snapshot.py, service.py, router.py
+│   │   └── admin/                    # router.py (GET /admin/health)
+│   └── worker/
+│       ├── celery_app.py
+│       └── schedule.py               # Beat: 23:00, 23:30, 23:55, 00:15, 01:00, */5 min
+├── scripts/
+│   └── seed_demo_data.py             # 3 days × 600 videos × 8 niches via the real pipeline
 └── tests/
+    ├── unit/
+    ├── contract/                     # schemathesis vs contracts/openapi.yaml
+    ├── integration/                  # two-batch cycle, failed batch, activation, reset/delete
+    ├── fixtures/                     # fixture adapter data
+    └── load/k6/feed_session.js
 
 frontend/
+├── package.json
+├── next.config.ts
+├── auth.ts                           # Auth.js v5: Credentials + Google, JWT session holding backend tokens
+├── middleware.ts                     # route protection, terms/onboarding redirects
+├── app/
+│   ├── manifest.ts                   # PWA manifest
+│   ├── layout.tsx
+│   ├── (auth)/sign-in/  sign-up/  forgot-password/  reset-password/
+│   ├── (app)/
+│   │   ├── page.tsx                  # For You feed (home)
+│   │   ├── onboarding/  terms/
+│   │   ├── trends/  trends/[trendId]/
+│   │   ├── ideas/
+│   │   └── settings/                 # niches, reset, delete account, sign out
+│   ├── admin/
+│   └── api/auth/[...nextauth]/route.ts
 ├── src/
 │   ├── components/
-│   ├── pages/
-│   └── services/
-└── tests/
-
-# [REMOVE IF UNUSED] Option 3: Mobile + API (when "iOS/Android" detected)
-api/
-└── [same as backend above]
-
-ios/ or android/
-└── [platform-specific structure: feature modules, UI flows, platform tests]
+│   │   ├── feed/                     # FeedSwiper, VideoSlide, VideoInfoPanel, FreshnessBadge, RetrySlide
+│   │   ├── trends/  ideas/  ui/
+│   ├── lib/
+│   │   ├── api/                      # schema.d.ts (generated), client.ts (openapi-fetch + bearer)
+│   │   ├── player/                   # PlayerDriver interface, youtube-driver.ts, fake-driver.ts, player-pool.ts
+│   │   ├── events/event-queue.ts     # buffering, flush rules, blocked-channel pruning
+│   │   └── time.ts                   # UTC → local formatting
+│   └── sw.ts                         # Serwist service worker (app shell only)
+└── e2e/                              # Playwright specs (quickstart §6.2)
 ```
 
-**Structure Decision**: [Document the selected structure and reference the real
-directories captured above]
+**Structure Decision**: Web application with two root directories, `frontend/` and `backend/`, as fixed by the product owner. The backend is one deployable codebase (modular monolith) that runs as three processes: API (Uvicorn), Celery worker and Celery Beat (exactly one instance). Modules under `backend/app/modules/` keep clear ownership so the ingestion layer or recommendation module could be split out after the pilot. New sources (TikTok, Reels) are added as new adapters in `ingestion/adapters/` only.
+
+## Deployment & Operations (pilot)
+
+| Process | Instances | Notes |
+|---|---|---|
+| `api` (Uvicorn) | 2 containers × 4 workers | Stateless; each worker holds a ≈ 4 MB catalog mirror |
+| `worker` (Celery) | 1 (concurrency 2) | Ingestion + maintenance |
+| `beat` | exactly 1 | Schedule in research R-01 |
+| `frontend` (Next.js) | 2 | Or a static/edge host that supports Next.js 15 |
+| PostgreSQL 16 | managed, daily backups kept 30 days | |
+| Redis 7.4 | managed, AOF on, `noeviction` | |
+
+Observability: structlog JSON logs with request IDs; `Server-Timing` on `/feed`; `/admin/health` for batch status (FR-032), on-time rate (SC-001), cache sync, quota and client playback latency (SC-003); an alert when no batch is `active` for today by 00:05 UTC or the cache is out of sync for > 10 min.
+
+## Requirement Coverage
+
+| Requirement | Design element |
+|---|---|
+| FR-001, FR-002, FR-003, FR-004 | Adapter pattern, YouTube Shorts adapter, Shorts filter, 30-day window (R-02 – R-04) |
+| FR-005, FR-006, FR-007, FR-008 | Snapshots, batch state machine, availability, `Freshness` object (R-05, R-07) |
+| FR-009 – FR-012 | Swiper + player pool, info panel, Open original (R-15, R-16) |
+| FR-013 – FR-020 | Scoring, profile, events, re-ranker, fallbacks, blocklist, history (R-08 – R-12) |
+| FR-021 – FR-023 | Trends builder, `/trends`, `/trends/{id}` with `history_7d` (R-13) |
+| FR-024, FR-025 | `saved_ideas.snapshot_metadata` (R-17) |
+| FR-026 – FR-031 | Niches, reset, accounts, terms, deletion (R-14, R-18) |
+| FR-032 | `/admin/health` |
+| SC-001 | 23:00 run, 23:30 retry, 23:55 deadline, on-time metric |
+| SC-002 | Tiers 1–4 limited to active + previous batch |
+| SC-003, SC-009 | Preloading, in-memory catalog, k6 thresholds |
+| SC-004, SC-008 | Niche share rule, impression-based blocklist |
+| SC-007 | Labels vs previous successful batch only, integration test |
 
 ## Complexity Tracking
 
-> **Fill ONLY if Constitution Check has violations that must be justified**
+> No constitutional violations (no ratified constitution). The items below are deliberate additions beyond the simplest possible design, recorded for review.
 
-| Violation | Why Needed | Simpler Alternative Rejected Because |
-|-----------|------------|-------------------------------------|
-| [e.g., 4th project] | [current need] | [why 3 projects insufficient] |
-| [e.g., Repository pattern] | [specific problem] | [why direct DB access insufficient] |
+| Addition | Why Needed | Simpler Alternative Rejected Because |
+|---|---|---|
+| In-process catalog mirror on top of Redis | `/feed` ranking < 50 ms at 1,000 CCU | Pulling ≈ 2 MB from Redis per request wastes bandwidth and adds 10–30 ms |
+| Backend-issued JWTs alongside Auth.js sessions | FastAPI must check Bearer tokens without depending on Auth.js's encrypted session format | Sharing Auth.js JWE between Node and Python couples the backend to Auth.js internals |
+| `FixtureCollectorAdapter` | Quota-free local runs, seed data and deterministic integration tests | Mocking HTTP per test does not exercise the full pipeline |
+| Impression counter for the blocklist | SC-008 requires "next 20 videos shown" at 100% | Time- or served-count-based blocks can expire before 20 videos are shown |
