@@ -2,7 +2,7 @@
 
 **Branch**: `001-short-video-recommendation` | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/001-short-video-recommendation/spec.md`, plus [pipeline.md](pipeline.md) and [pending-changes.md](pending-changes.md).
+**Input**: Feature specification from `specs/001-short-video-recommendation/spec.md`, plus [pipeline.md](pipeline.md). Review decisions from the former pending-changes.md are merged into the spec (checklist iterations 5 and 6).
 
 **Phase 1 artifacts**: [research.md](research.md) · [data-model.md](data-model.md) · [contracts/openapi.yaml](contracts/openapi.yaml) · [quickstart.md](quickstart.md)
 
@@ -14,6 +14,7 @@ Technical approach:
 
 - **Daily batch (Celery, 23:00 UTC)**: a collector built on the Adapter Pattern (`BaseCollectorAdapter` → `YouTubeShortsAdapter`) uses ≈ 16–20 `search.list` calls and batched `videos.list` calls (50 IDs per call) to stay at ≈ 2,000 of the 10,000 daily quota units. It refreshes, scores (time decay, half-life 2 days), assigns niches and builds trends, then **activates the batch atomically**, or marks it `failed` (error, deadline, or fewer than 50% of the 7-batch average) and keeps the last successful batch live.
 - **Live feed (FastAPI)**: the full active catalog (≤ 2,000 videos) is held in Redis and mirrored in each API worker's memory, so `/feed` generates, scores and re-ranks candidates in < 50 ms. A linear ranking formula combines decayed popularity, niche match and a time-decayed interest profile that `/events/batch` updates synchronously, so the next page reflects in-session behavior. A greedy re-ranker enforces the hard rules (max 2 same creator, max 5 same topic, 1-in-10 exploration, cold-start ≥ 4 topics, 20-video creator block) and fallback tiers for exhausted catalogs.
+- **Machine learning: later phase**: the pilot ships with the linear formula and **no trained model**, because there is no viewing data before launch. From day one, every served item is logged with its full feature vector (`served_items`), so a learned ranker (LightGBM `lambdarank`) can be trained, evaluated against the formula and A/B tested once the pilot has enough data. See [Later phase: ML ranker](#later-phase-ml-ranker).
 - **Client (Next.js 15)**: Swiper 11 vertical feed with a pool of YouTube IFrame players. The current video plays and `index + 1` / `index + 2` are preloaded paused, so a swipe starts the next video in < 1 s.
 - **Accounts**: Auth.js v5 (e-mail/password + Google) in Next.js; FastAPI owns users and issues its own JWT Bearer tokens.
 
@@ -111,7 +112,7 @@ Each module under `backend/app/modules/` owns its models, schemas, service and r
 | `catalog` | `videos`, `video_snapshots`, `ingestion_batches`, Redis catalog keys, in-process mirror, freshness | `niches` |
 | `ingestion` | pipeline steps, adapters, scoring, niche classifier, validation, activation, Celery tasks | `catalog`, `trends` |
 | `trends` | `trends`, `trend_snapshots`, trend builder, `/trends` | `catalog` |
-| `recommendation` | candidate tiers, scorer, re-ranker, cold start, blocklist, watch history, interest profile, feed sessions, `/feed` | `catalog`, `users` |
+| `recommendation` | candidate tiers, scorer, re-ranker, cold start, blocklist, watch history, interest profile, feed sessions, `served_items` log, `/feed` | `catalog`, `users` |
 | `events` | `viewing_events`, `/events/batch` | `recommendation` (profile/history/blocklist updates) |
 | `ideas` | `saved_ideas`, snapshot builder, `/ideas` | `catalog`, `trends`, `recommendation` (save signal) |
 | `admin` | `/admin/health` | all (read-only) |
@@ -141,6 +142,7 @@ GET /feed → auth → ensure mirror == catalog:active
  → candidate tiers 1–5 → score (0.45 trend + 0.30 affinity + 0.20 niche + 0.05 recency)
  → greedy re-rank (creator ≤ 2, topic ≤ 5, exploration at p mod 10 == 7, niche share ≥ 6/10, cold start ≥ 4 topics)
  → store served IDs + session tail → respond {session_id, items, freshness}
+ → background task: insert served_items (features, score, reason, ranker_version) for ML training (R-23)
 ```
 
 **In-session learning** — `POST /events/batch` → dedupe → insert events → update profile (Redis + PG), seen ZSET, impression counter, blocklist → return `blocked_channel_ids`, `refresh_recommended`. The client fetches the next page when 3 items remain, so the next batch of videos uses the updated profile (FR-015).
@@ -154,8 +156,7 @@ GET /feed → auth → ensure mirror == catalog:active
 ```text
 specs/001-short-video-recommendation/
 ├── spec.md              # Feature specification
-├── pipeline.md          # Draft pipeline notes (input; superseded where research.md R-21 says)
-├── pending-changes.md   # Open product questions
+├── pipeline.md          # Plain-language pipeline overview, aligned with research.md (research.md wins on conflicts)
 ├── plan.md              # This file
 ├── research.md          # Phase 0 output
 ├── data-model.md        # Phase 1 output
@@ -224,6 +225,8 @@ backend/
 │   │   │   ├── blocklist.py          # 20-impression creator block
 │   │   │   ├── profile.py            # interest profile, lazy decay, signal weights
 │   │   │   ├── session.py            # feed session state
+│   │   │   ├── features.py           # builds the feature vector used for scoring and logging (R-23)
+│   │   │   ├── serving_log.py        # background insert into served_items
 │   │   │   └── router.py             # GET /feed
 │   │   ├── events/                   # models.py, service.py, router.py (POST /events/batch)
 │   │   ├── ideas/                    # models.py, snapshot.py, service.py, router.py
@@ -285,6 +288,23 @@ frontend/
 
 Observability: structlog JSON logs with request IDs; `Server-Timing` on `/feed`; `/admin/health` for batch status (FR-032), on-time rate (SC-001), cache sync, quota and client playback latency (SC-003); an alert when no batch is `active` for today by 00:05 UTC or the cache is out of sync for > 10 min.
 
+## Later phase: ML ranker
+
+**Not part of the pilot build.** The pilot ranks with the fixed formula in research R-08, because a model can't be trained before creators have used the app. The pilot does build the logging the model will need (research R-23). The ML phase then only adds a new scorer. The data model, the API, the candidate tiers and the hard re-ranking rules stay the same.
+
+| Step | What | Details |
+|---|---|---|
+| 0. Now (pilot) | Log every served item with its features, score, reason and `ranker_version` | `served_items`, `viewing_events.feed_item_id` (R-23) |
+| 1. Entry criteria | ≥ 4 weeks of logging, ≥ 50,000 impressions, ≥ 1,000 saves | Starting points; review against pilot data |
+| 2. Training data | `served_items` joined to events, graded 0–4 from FR-014 signals | Save 4 · open original 3 · watched to the end 2 · shown 1 · skip / not interested 0 |
+| 3. Model | LightGBM `lambdarank`, grouped by feed page | CPU only, trains in minutes |
+| 4. Offline evaluation | Last 7 days held out; must beat the baseline on NDCG@10 and save rate in the top 10 | |
+| 5. Serving | Model loaded in each API worker, < 10 ms for 2,000 candidates | Keeps `/feed` ranking p95 < 50 ms |
+| 6. Rollout | Per-user A/B test, 50/50 for 2 weeks; primary metric saves per session | Guardrails: skip rate, SC-003, SC-004, SC-008. One config change returns to the baseline |
+| 7. Retraining | Weekly Celery task; promote only if it beats the current model | |
+
+Full decision and rationale: [research.md R-24](research.md#r-24-later-phase-ml-ranker-not-in-the-pilot-build).
+
 ## Requirement Coverage
 
 | Requirement | Design element |
@@ -313,3 +333,4 @@ Observability: structlog JSON logs with request IDs; `Server-Timing` on `/feed`;
 | Backend-issued JWTs alongside Auth.js sessions | FastAPI must check Bearer tokens without depending on Auth.js's encrypted session format | Sharing Auth.js JWE between Node and Python couples the backend to Auth.js internals |
 | `FixtureCollectorAdapter` | Quota-free local runs, seed data and deterministic integration tests | Mocking HTTP per test does not exercise the full pipeline |
 | Impression counter for the blocklist | SC-008 requires "next 20 videos shown" at 100% | Time- or served-count-based blocks can expire before 20 videos are shown |
+| `served_items` feature log | Training data for the later ML ranker; features at serve time cannot be rebuilt afterwards | Logging only score components in `viewing_events.context` loses most features and every served-but-unseen item |

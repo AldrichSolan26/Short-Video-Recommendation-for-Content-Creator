@@ -214,7 +214,7 @@ paths:
       tags: [me]
       summary: Delete the account and all personal data (FR-031)
       description: |
-        Deletes the user, niches, interest profile, viewing history, saved ideas and tokens
+        Deletes the user, niches, interest profile, viewing history, served-item log, saved ideas and tokens
         in one transaction and clears all Redis keys of the user. Backups expire within 30 days.
       operationId: deleteMe
       parameters:
@@ -268,7 +268,7 @@ paths:
       tags: [me]
       summary: Reset watch history and learned interests (FR-027)
       description: |
-        Deletes viewing events, clears the interest profile, the 7-day watch history, the
+        Deletes viewing events and the served-item log, clears the interest profile, the 7-day watch history, the
         creator blocklist and open feed sessions. Keeps saved ideas and chosen niches.
       operationId: resetRecommendations
       requestBody:
@@ -864,13 +864,17 @@ components:
     # ───────── feed ─────────
     VideoStats:
       type: object
-      required: [view_count, like_count, views_gained_24h, growth_pct, captured_at]
+      required: [view_count, like_count, comment_count, views_gained_24h, growth_pct, captured_at]
       properties:
         view_count: { type: integer, format: int64, minimum: 0 }
         like_count:
           type: [integer, 'null']
           format: int64
           description: '`null` when the creator hides likes.'
+        comment_count:
+          type: [integer, 'null']
+          format: int64
+          description: '`null` when comments are turned off or the count is not provided (FR-003). Share counts are not available from YouTube.'
         views_gained_24h:
           type: integer
           format: int64
@@ -933,7 +937,7 @@ components:
         feed_item_id:
           type: string
           format: uuid
-          description: Echo in events to link a signal to the served item.
+          description: Echo in events to link a signal to the served item. Also the key of the `served_items` log used to train the later ML ranker.
         position: { type: integer, minimum: 0, description: Position within the feed session. }
         reason: { $ref: '#/components/schemas/FeedReason' }
         batch_id: { type: string, format: uuid }

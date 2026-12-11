@@ -182,7 +182,7 @@ TOKEN=$(curl -s localhost:8000/api/v1/auth/login -H 'content-type: application/j
 | 1.1 | Sign in, pick **Food**, land on the feed | First video plays automatically, full-screen portrait, muted with "Tap for sound" |
 | 1.2 | Swipe up, then down | Next video plays at once (< 1 s); previous one plays again |
 | 1.3 | Tap, tap again; wait for the end | Pauses, resumes; loops at the end |
-| 1.4 | Look at the info panel | Creator, caption, topics, hashtags, views, likes (or "hidden"), "+N views since yesterday", publish date, "Open original" |
+| 1.4 | Look at the info panel | Creator, caption, topics, hashtags, views, likes and comments (each "hidden" when unknown), "+N views since yesterday", publish date, "Open original" |
 | 1.5 | `curl -s "localhost:8000/api/v1/feed?limit=20" -H "Authorization: Bearer $TOKEN" \| jq '[.items[].video.topics[].slug] \| group_by(.) \| map({(.[0]): length}) \| add'` | `food` is the majority (≥ 12 of 20, SC-004) |
 | 1.6 | Watch 3 fitness videos to the end, save one, skip food videos quickly, then load the next page | More fitness videos in the next page; `profile_version` increased |
 | 1.7 | "Open original" | Opens `https://www.youtube.com/shorts/{id}` in a new tab/app |
@@ -251,7 +251,7 @@ uv run pytest --cov=app --cov-report=term-missing
 | Area | Must prove |
 |---|---|
 | `ingestion/scoring` | Decay formula with half-life 2; first-sighting fallback; `growth_pct` null on first sighting; percentile normalisation |
-| `ingestion/adapters/youtube_shorts` | Shorts filter (≤ 180 s, portrait, embeddable, public); hashtag parsing; hidden likes → `None`; 50-ID batching; quota ledger stops at soft limit (HTTP mocked with `respx`) |
+| `ingestion/adapters/youtube_shorts` | Shorts filter (≤ 180 s, portrait, embeddable, public); hashtag parsing; hidden likes and turned-off comments → `None`; 50-ID batching; quota ledger stops at soft limit (HTTP mocked with `respx`) |
 | `ingestion/validation` | Fails below 50% of 7-batch average; first-batch floor |
 | `trends/builder` | `new`/`rising`/`falling`, tie → `falling`, first day all `new`, ≥ 3-video hashtag threshold, `history_7d` length ≤ 7 |
 | `recommendation/reranker` | Never 3 same creator or 6 same topic in a row, across page boundaries; exploration exactly at positions `p mod 10 == 7`; ≥ 6/10 niche share when available |
@@ -259,6 +259,7 @@ uv run pytest --cov=app --cov-report=term-missing
 | `recommendation/fallback` | Tier order 1 → 5; `rewatch_oldest` orders by oldest `last_seen` |
 | `recommendation/blocklist` | Blocked for exactly the next 20 impressions, not 20 served items |
 | `recommendation/profile` | Signal weights per FR-014; lazy decay; clamp; idea removal = no change |
+| `recommendation/features` | Feature vector has every field of `feature_schema_version` 1; the score computed from it equals the served `score` |
 
 **Integration tests** (`tests/integration/`):
 
@@ -267,8 +268,8 @@ uv run pytest --cov=app --cov-report=term-missing
 | `test_two_batch_cycle.py` | Day 1 fixture run → `active`, all trends `new`, Redis loaded. Day 2 → day 1 `retired`, day 2 `active`, `catalog:previous` = day 1, labels/growth match hand-computed fixture values (SC-007), feed items only from the 2 batches (SC-002) |
 | `test_failed_batch_keeps_previous.py` | Day 3 at 40% volume → `failed/below_threshold`; PostgreSQL and Redis still point to day 2; `/feed` and `/trends` `freshness.batch_date` = day 2, `is_stale` true on day 3 |
 | `test_activation_atomicity.py` | Inject failure after Redis load / after PG commit → never two active batches; reconciler repairs Redis pointer |
-| `test_feed_session_flow.py` | Page 1 → events (`not_interested`, completes, skips) → page 2 reflects profile, blocked creator absent, no duplicates |
-| `test_reset_and_delete.py` | Reset keeps ideas and niches, clears events/profile/Redis keys; `DELETE /me` removes all rows and keys |
+| `test_feed_session_flow.py` | Page 1 → events (`not_interested`, completes, skips) → page 2 reflects profile, blocked creator absent, no duplicates; one `served_items` row per served item with `ranker_version = baseline-linear-v1`, and every event joins to its row by `feed_item_id` |
+| `test_reset_and_delete.py` | Reset keeps ideas and niches, clears events, `served_items`, profile and Redis keys; `DELETE /me` removes all rows and keys |
 | `test_saved_idea_snapshot.py` | Snapshot survives the video leaving the catalog and being marked unavailable; `source_status` values |
 | `test_auth_flows.py` | Register (terms required), login, refresh rotation and reuse detection, password reset via Mailpit stub, Google token exchange with mocked JWKS |
 

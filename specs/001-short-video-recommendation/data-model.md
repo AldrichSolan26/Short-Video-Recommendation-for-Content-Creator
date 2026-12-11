@@ -23,6 +23,8 @@ erDiagram
     niches ||--o{ user_niches : "chosen in"
     users ||--|| interest_profiles : has
     users ||--o{ viewing_events : generates
+    users ||--o{ served_items : "is shown"
+    served_items ||--o{ viewing_events : "feed_item_id"
     users ||--o{ saved_ideas : saves
 
     ingestion_batches ||--o{ video_snapshots : contains
@@ -254,12 +256,13 @@ Popularity of one video in one batch.
 | `captured_at` | TIMESTAMPTZ | |
 | `view_count` | BIGINT | ≥ 0 |
 | `like_count` | BIGINT | NULL when hidden by the creator (not 0) |
+| `comment_count` | BIGINT | NULL when comments are turned off or the count is not returned (not 0) (FR-003) |
 | `views_gained_24h` | BIGINT | research R-07 |
 | `growth_pct` | NUMERIC(10,4) | NULL on first sighting |
 | `trending_score` | DOUBLE PRECISION | |
 | `trend_norm` | REAL | 0..1, percentile in batch |
 | `in_catalog` | BOOLEAN | true if selected into the batch catalog (top `CATALOG_MAX`) |
-| `features` | JSONB | `{score_hl1, score_hl2, score_hl4, like_rate, age_days}` for the future ML ranker |
+| `features` | JSONB | `{score_hl1, score_hl2, score_hl4, like_rate, comment_rate, age_days}` for the future ML ranker |
 
 PK (`batch_id`, `video_id`). INDEX (`video_id`, `captured_at` DESC). INDEX (`batch_id`, `trending_score` DESC) WHERE `in_catalog`. Retention: 30 days (FR-005).
 
@@ -315,6 +318,7 @@ Label rule (SC-007): `previous_popularity IS NULL → new`; `daily_popularity > 
 | `video_id` | UUID | FK → `videos.id` ON DELETE SET NULL |
 | `batch_id` | UUID | Batch the item was served from |
 | `session_id` | UUID | Feed session |
+| `feed_item_id` | UUID | NULL for events outside the For You feed; links the signal to its `served_items` row (ML training join, research R-23) |
 | `client_event_id` | UUID | Idempotency key from the client |
 | `event_type` | `event_type` ENUM (`impression`, `view`, `skip`, `not_interested`, `open_original`, `save`) | `save` is written by `POST /ideas` |
 | `surface` | `event_surface` ENUM (`for_you`, `trend`, `ideas`) | |
@@ -329,11 +333,45 @@ Label rule (SC-007): `previous_popularity IS NULL → new`; `daily_popularity > 
 | `occurred_at` | TIMESTAMPTZ | Client time, clamped to [server time − 24 h, server time] |
 | `received_at` | TIMESTAMPTZ | Server time |
 
-UNIQUE (`user_id`, `client_event_id`). INDEX (`user_id`, `occurred_at` DESC). INDEX (`user_id`, `event_type`) WHERE `event_type = 'not_interested'`.
+UNIQUE (`user_id`, `client_event_id`). INDEX (`user_id`, `occurred_at` DESC). INDEX (`user_id`, `event_type`) WHERE `event_type = 'not_interested'`. INDEX (`feed_item_id`) WHERE `feed_item_id IS NOT NULL`.
 
 Retention: until reset (deleted by `POST /me/recommendations/reset`) or account deletion. Events are the training data for the later ML ranker.
 
 Validation: `event_type = 'view'` requires `watch_ms` and `duration_ms`; `skip` requires `watch_ms < 2000`; at most 50 events per batch request.
+
+### `served_items`
+
+One row per video served by `GET /feed`, with the features used to rank it at that moment. This is the training data for the later ML ranker (research R-23, R-24). Written in a background task after the response, so it adds no latency to `/feed`.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| `feed_item_id` | UUID | PK; the same ID returned as `FeedItem.feed_item_id` |
+| `user_id` | UUID | FK → `users.id` ON DELETE CASCADE |
+| `session_id` | UUID | Feed session |
+| `batch_id` | UUID | Batch the item was served from |
+| `video_id` | UUID | FK → `videos.id` ON DELETE SET NULL |
+| `position` | INTEGER | Position in the feed session |
+| `reason` | `feed_reason` ENUM (`niche`, `related_niche`, `popular`, `exploration`, `cold_start`, `previous_batch`, `rewatch_oldest`) | |
+| `ranker_version` | VARCHAR(40) | `baseline-linear-v1` in the pilot |
+| `score` | REAL | Final ranking score |
+| `features` | JSONB | Full feature vector at serve time; shape below |
+| `served_at` | TIMESTAMPTZ | |
+
+INDEX (`user_id`, `served_at` DESC). INDEX (`served_at`) for training exports. Partition by month if the table grows beyond pilot volume.
+
+`features` shape:
+
+```json
+{
+  "feature_schema_version": 1,
+  "video":   { "trend_norm": 0.93, "trending_score": 812000.0, "score_hl1": 640000.0, "score_hl2": 812000.0, "score_hl4": 1010000.0,
+               "views_gained_24h": 410000, "growth_pct": 0.2885, "like_rate": 0.051, "comment_rate": 0.0017, "age_days": 3.7, "duration_seconds": 42 },
+  "match":   { "affinity": 0.41, "affinity_topic": 0.52, "affinity_tag": 0.18, "affinity_creator": 0.0, "niche_match": 1, "recency": 0.88 },
+  "context": { "position": 13, "profile_event_count": 57, "has_niches": true, "is_exploration": false }
+}
+```
+
+Retention: same as `viewing_events`. Deleted on reset (FR-027) and account deletion (FR-031).
 
 ### `interest_profiles`
 
@@ -409,6 +447,7 @@ Constraints and indexes:
   "stats_at_save": {
     "view_count": 1830000,
     "like_count": 94000,
+    "comment_count": 3200,
     "views_gained_24h": 410000,
     "growth_pct": 0.2885,
     "captured_at": "2026-12-09T23:12:00Z"
@@ -476,7 +515,7 @@ Logical DB 0 = application data; DB 1 = Celery broker and results.
 | `active:users:{yyyymmddhhmm/5}` | HyperLogLog | 15 min | Active users per 5-minute window (admin "using the app now") |
 | `lock:ingestion` | STRING | 70 min | Prevents two runs at once |
 
-`CatalogEntry` (msgpack) fields: `id`, `platform`, `platform_video_id`, `original_url`, `channel_id`, `channel_name`, `channel_url`, `title`, `caption`, `hashtags`, `niche_ids`, `primary_niche_id`, `sound_name`, `duration_seconds`, `published_at`, `thumbnail_url`, `view_count`, `like_count`, `views_gained_24h`, `growth_pct`, `captured_at`, `trending_score`, `trend_norm`.
+`CatalogEntry` (msgpack) fields: `id`, `platform`, `platform_video_id`, `original_url`, `channel_id`, `channel_name`, `channel_url`, `title`, `caption`, `hashtags`, `niche_ids`, `primary_niche_id`, `sound_name`, `duration_seconds`, `published_at`, `thumbnail_url`, `view_count`, `like_count`, `comment_count`, `views_gained_24h`, `growth_pct`, `captured_at`, `trending_score`, `trend_norm`.
 
 Rebuild rules: catalog keys from `video_snapshots` + `videos` of the active/previous batch (reconciler); `seen`, `impressions` and `blocked_channels` from the last 7 days of `viewing_events`; `profile` from `interest_profiles`.
 
@@ -498,7 +537,8 @@ Rebuild rules: catalog keys from `video_snapshots` + `videos` of the active/prev
 | FR-022 labels | `trend_snapshots.label`, `previous_popularity` |
 | FR-024/025 ideas | `saved_ideas.note`, `snapshot_metadata` |
 | FR-026 niches | `niches`, `user_niches`, `users.onboarding_status` |
-| FR-027 reset | `viewing_events` delete, `interest_profiles` cleared, Redis user keys deleted |
+| FR-027 reset | `viewing_events` and `served_items` delete, `interest_profiles` cleared, Redis user keys deleted |
 | FR-030 terms | `users.terms_version`, `terms_accepted_at` |
 | FR-031 deletion | cascades + `account_deletion_log` |
 | FR-032 admin | `ingestion_batches`, `users.last_active_at`, `active:users:*` |
+| Later ML ranker (research R-23, R-24) | `served_items.features`, `viewing_events.feed_item_id`, `video_snapshots.features` |

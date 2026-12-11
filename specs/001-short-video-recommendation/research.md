@@ -24,7 +24,7 @@ Where this document differs from [pipeline.md](pipeline.md) (a draft input), thi
 
 A batch built in the 23:00 run is labelled with `batch_date = next UTC day` and is activated as soon as it passes validation (usually 23:15–23:30). It is therefore "today's update" at 00:00 UTC (SC-001).
 
-**Rationale**: The 23:00 start is a fixed constraint. A measured run (≈ 2,500 quota units, ≈ 400 API calls with batching) takes 5–15 minutes, so a single full retry still fits before 00:00. The YouTube quota resets at midnight Pacific Time (08:00 UTC in winter, 07:00 UTC in summer), so the 23:00 run and its 23:30 retry always fall on the same quota day; the budget in R-02 covers both.
+**Rationale**: The 23:00 start is a fixed constraint. An estimated run (≈ 2,150 quota units, ≈ 150 API calls with batching; breakdown in R-02) takes 5–15 minutes, so a single full retry still fits before 00:00. Replace these estimates with measured figures after the first real runs. The YouTube quota resets at midnight Pacific Time (08:00 UTC in winter, 07:00 UTC in summer), so the 23:00 run and its 23:30 retry always fall on the same quota day; the budget in R-02 covers both.
 
 **Alternatives considered**:
 - *22:00 start with 23:00 retry* (pipeline.md): more slack, but rejected because the 23:00 start time is a fixed product constraint.
@@ -169,7 +169,7 @@ views_gained_24h = views_gained[0]                  (shown as "+N views since th
 growth_pct      = views_gained[0] / views[1]       (null on first sighting, i.e. no previous update to compare with)
 ```
 
-Extra features stored in `video_snapshots.features` (JSONB) for a later ML ranker: `score_hl1`, `score_hl2`, `score_hl4`, `like_rate = likes/views` (null if likes are hidden), `age_days`, `views_gained_24h`.
+Extra features stored in `video_snapshots.features` (JSONB) for a later ML ranker: `score_hl1`, `score_hl2`, `score_hl4`, `like_rate = likes/views` (null if likes are hidden), `comment_rate = comments/views` (null if comments are off), `age_days`, `views_gained_24h`. The comment count comes from the same `statistics` part of `videos.list`, so it costs no extra quota.
 
 **Catalog selection**: from all available Shorts published within 30 days (refreshed + new), keep the top `CATALOG_MAX` (default 1,500) by `trending_score`, with at least `NICHE_FLOOR` (default 40) per niche if available. Its size is the `video_count` used in R-05.
 
@@ -193,7 +193,7 @@ score(u, v) = 0.45 · trend_norm(v)
 
 `affinity(u, v) = tanh( Σ_k profile[k] · match(v, k) / 3 )` over keys `topic:<niche>`, `tag:<hashtag>` and `creator:<channel_id>`, each read with lazy time decay (R-09).
 
-Weights live in configuration (`RANKING_WEIGHTS`) so they can be tuned without a release. Every served item logs `score`, its components and `reason` in `viewing_events.context`. This gives the **baseline** that a trained model will later be compared with (pipeline section 5).
+Weights live in configuration (`RANKING_WEIGHTS`) so they can be tuned without a release. Every served item is logged with its full feature vector, `score` and `reason` in `served_items` (R-23). This gives the **baseline** that a trained model will later be compared with, and the training data for that model (R-24).
 
 **Rationale**: A fixed linear formula is transparent, easy to test against the acceptance scenarios and good enough for the pilot. It meets FR-013 because both `trend_norm` (time-decayed growth) and `affinity` (time-decayed behavior) are weighted by recency.
 
@@ -214,7 +214,7 @@ Weights live in configuration (`RANKING_WEIGHTS`) so they can be tuned without a
   | `view` with `2 s ≤ watch_ms` and `watch_ratio < 0.3` (watched briefly) | −0.3 | weak negative |
   | `skip` (`watch_ms < 2,000`) | −0.6 | negative but not strong, per the "rapid swiping" edge case |
   | `open_original` | +1.0 | |
-  | removing an idea (`DELETE /ideas/{id}`) | 0 | **not** a negative: the idea was probably used (pending-changes.md) |
+  | removing an idea (`DELETE /ideas/{id}`) | 0 | **not** a negative: the idea was probably used |
 
   Hashtag keys get half weight, creator keys a quarter weight, so one video does not dominate.
 - **Lazy decay**: each profile entry stores `(value, updated_at)`. Reading applies `value × 0.5^(age_hours / 168)` (7-day half-life), and writing applies decay first, then adds the new weight. Values are clamped to [−10, 10]. The profile keeps at most 300 keys and drops the smallest absolute values first.
@@ -359,7 +359,7 @@ For each slot, the first candidate in score order that passes every hard rule:
 
 ## R-17. Saved ideas: `snapshot_metadata` (JSONB)
 
-**Decision**: When an idea is saved, the backend (not the client) copies the current card from the active catalog into `saved_ideas.snapshot_metadata` (schema in [data-model.md](data-model.md#saved_ideas)): platform, platform video ID, original URL, title, caption, creator, thumbnail URL, duration, publish date, hashtags, topics, view and like counts, growth and the batch date. For a trend: kind, key, display name, niche, popularity, label and the URLs of up to 3 top videos. The idea's foreign key to `videos`/`trends` is `ON DELETE SET NULL`, so the snapshot survives the source row.
+**Decision**: When an idea is saved, the backend (not the client) copies the current card from the active catalog into `saved_ideas.snapshot_metadata` (schema in [data-model.md](data-model.md#saved_ideas)): platform, platform video ID, original URL, title, caption, creator, thumbnail URL, duration, publish date, hashtags, topics, view, like and comment counts, growth and the batch date. For a trend: kind, key, display name, niche, popularity, label and the URLs of up to 3 top videos. The idea's foreign key to `videos`/`trends` is `ON DELETE SET NULL`, so the snapshot survives the source row.
 
 `GET /ideas` returns the snapshot plus `source_status` (`available` in the active catalog, `not_in_catalog`, or `unavailable` at source), so the Ideas screen always has details, the original link and the save date (FR-025, Story 3 scenario 3).
 
@@ -373,7 +373,7 @@ To fit the API data rule (R-16 item 4), `maintenance.refresh_saved_snapshots` re
 
 **Decision**: `DELETE /me?confirm=true` runs in one transaction: `ON DELETE CASCADE` removes `user_niches`, `interest_profiles`, `viewing_events`, `saved_ideas`, `auth_identities`, `refresh_tokens`, `password_reset_tokens`, then the `users` row. Afterwards, all `user:{id}:*` Redis keys are deleted. A row in `account_deletion_log` keeps only a salted SHA-256 hash of the user ID and the time, for audit. Database backups are kept at most 30 days, so deleted data is gone from backups within 30 days (FR-031). Returns `204`.
 
-`viewing_events` are otherwise kept until reset or deletion (spec Assumptions). Reset (`POST /me/recommendations/reset`) deletes the user's `viewing_events`, clears `interest_profiles.weights`, deletes `user:{id}:seen`, `:profile`, `:impressions`, `:blocked_channels` and active feed sessions, and keeps `saved_ideas` and `user_niches` (FR-027).
+`viewing_events` and `served_items` are otherwise kept until reset or deletion (spec Assumptions). Reset (`POST /me/recommendations/reset`) deletes the user's `viewing_events` and `served_items`, clears `interest_profiles.weights`, deletes `user:{id}:seen`, `:profile`, `:impressions`, `:blocked_channels` and active feed sessions, and keeps `saved_ideas` and `user_niches` (FR-027).
 
 ---
 
@@ -416,4 +416,53 @@ To fit the API data rule (R-16 item 4), `maintenance.refresh_saved_snapshots` re
 
 - **YouTube policy review** of overlays/gesture layer and stored data in saved ideas (R-16, R-17). Owner: product. Before pilot launch.
 - **Niche search terms**: the initial 8 niches and their queries are in [data-model.md](data-model.md#niches) and are expected to be tuned during the first pilot week.
-- **Engagement details** (comments/shares): still open in [pending-changes.md](pending-changes.md); the data model can add `comment_count` to snapshots at no quota cost.
+- **Not enough data for the ML ranker**: if pilot usage is low, the R-24 entry criteria may take longer than 4 weeks to reach. The baseline formula keeps working in the meantime.
+
+---
+
+## R-23. ML-ready logging from day one
+
+**Decision**: The pilot ships with the fixed formula (R-08) and **no trained model**. There is no viewing data to train on before launch. From the first day, however, every item served by `/feed` is logged with the **full feature vector used to rank it**, in a new `served_items` table ([data-model.md](data-model.md#served_items)):
+
+- One row per served item, keyed by `feed_item_id` (the ID already returned in `FeedItem` and echoed in events).
+- `features` (JSONB, `feature_schema_version = 1`) holds:
+  - **Video features**: `trend_norm`, `trending_score`, `score_hl1`, `score_hl2`, `score_hl4`, `views_gained_24h`, `growth_pct`, `like_rate`, `comment_rate`, `age_days` and `duration_seconds`
+  - **Creator × video features**: `affinity`, `affinity_topic`, `affinity_tag`, `affinity_creator`, `niche_match` and `recency`
+  - **Context**: `position`, `profile_event_count`, `has_niches` and `is_exploration`
+- `ranker_version` (`baseline-linear-v1` for the pilot) records which ranker produced the row, so baseline and model rows can be compared later.
+- `viewing_events.feed_item_id` links each signal back to the served item. Training rows are `served_items` joined to the events with the same `feed_item_id`. A served item with an `impression` and no positive signal is a negative example.
+- Rows are written **after the response** (a FastAPI background task with a batched insert), so they add nothing to `/feed` latency. If a write fails, it is logged and the feed is not affected.
+- Volume: at most about 150 rows/s at 1,000 CCU (≈ 15 `/feed` req/s × 10 items), about 1 KB each. That's a few million rows a month at pilot usage. Partition by month if it grows.
+- Privacy: `served_items` is personal data. It is deleted on reset and account deletion (R-18), and the privacy policy must say that viewing data is used to improve recommendations (FR-030).
+
+**Rationale**: Features must be recorded **at the moment an item is served**. The interest profile, trending scores and session position all change afterwards, so they cannot be rebuilt later. Without this log, the later ML phase would start with no usable training data.
+
+**Alternatives considered**: Keeping only `score` and its components in `viewing_events.context` (loses most features, and records nothing for items that were served but never shown); rebuilding features later from snapshots and events (the profile at serve time cannot be recovered).
+
+---
+
+## R-24. Later phase: ML ranker (not in the pilot build)
+
+**Decision**: After the pilot has collected enough data, replace the scoring step of R-08 with a learned ranking model. Candidate tiers (R-11) and the hard re-ranking rules (R-10) **stay as they are**, so FR-016 – FR-020 and SC-004/SC-008 keep holding whatever the model outputs.
+
+1. **Entry criteria** (starting points, to review against pilot data): at least **4 weeks** of logging, **≥ 50,000 impressions** and **≥ 1,000 saves**.
+2. **Training data**: `served_items` ⋈ `viewing_events` on `feed_item_id`, from the R-23 log. Relevance grades follow FR-014:
+
+   | Outcome of a served item | Grade |
+   |---|---|
+   | Saved | 4 |
+   | Opened original | 3 |
+   | Watched to the end or rewatched | 2 |
+   | Shown, no other signal, or watched briefly | 1 |
+   | Skipped within 2 s, or "Not interested" | 0 |
+
+   Removing an idea is ignored (R-09). Items served but never shown (no `impression`) are dropped.
+3. **Model**: gradient-boosted trees with a ranking objective (LightGBM `lambdarank`), grouped by feed page. It suits small tabular data, trains in minutes and needs no GPU. `position` is included as a feature during training and fixed to a constant when serving, to reduce position bias from the baseline's ordering.
+4. **Offline evaluation**: train on all days except the last 7 and test on the last 7. The model must beat the baseline's logged `score` on **NDCG@10** and on **save rate in the top 10**.
+5. **Serving**: the model file is loaded into each API worker alongside the catalog mirror and scores up to 2,000 candidates in under 10 ms, keeping `/feed` ranking p95 < 50 ms. `ranker_version` names the model (for example `lgbm-2027-01-15`).
+6. **Rollout**: a per-user A/B test (50/50 for 2 weeks). Primary metric: saves per session. Guardrails: skip rate, session length, and SC-003/SC-004/SC-008 unchanged. Fall back to the baseline with one configuration change.
+7. **Retraining**: a weekly Celery task retrains, evaluates offline and promotes the new model only if it beats the current one.
+
+**Rationale**: Training a model needs real creator behavior, which only exists after launch. Fixing the logging now (R-23) and the plan here means the ML phase needs no change to the data model or the API, only a new scorer.
+
+**Alternatives considered**: Collaborative filtering or two-tower models (need far more users and interactions than a 1,000-creator pilot provides; worth revisiting after the pilot); training on synthetic seed data (it would learn the seeder's rules, not real creator taste).

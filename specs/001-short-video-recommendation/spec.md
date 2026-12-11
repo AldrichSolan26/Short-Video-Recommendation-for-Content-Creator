@@ -25,7 +25,7 @@ A content creator opens the app and a currently popular short video starts playi
 1. **Given** a creator opens the app, **When** the feed loads, **Then** a popular video from the latest daily update starts playing automatically, full-screen, without extra taps.
 2. **Given** a video is playing, **When** the creator swipes up, **Then** the next video plays at once; **When** they swipe down, **Then** the previous video plays again.
 3. **Given** a video is playing, **When** the creator taps it, **Then** it pauses, and a second tap resumes it. When a video ends, it loops.
-4. **Given** a video is playing, **When** the creator looks at the screen, **Then** they see the original creator's name, the caption, its topics and hashtags, its sound if known, its view and like counts, how much it grew since the previous day, and the date it was published.
+4. **Given** a video is playing, **When** the creator looks at the screen, **Then** they see the original creator's name, the caption, its topics and hashtags, its sound if known, its view, like and comment counts, how much it grew since the previous day, and the date it was published.
 5. **Given** a creator chose "Food" as their niche, **When** they watch the first 20 videos, **Then** most of them are food videos.
 6. **Given** a creator saves or watches to the end several videos of one style or topic and skips others, **When** the next videos load, **Then** more of them match what the creator engaged with.
 7. **Given** a video is playing, **When** the creator chooses "Open original", **Then** the original post opens on the platform it came from.
@@ -118,7 +118,7 @@ A creator can always see when the content was last updated. If today's update ha
 
 - **FR-001**: System MUST collect short videos that are currently popular on YouTube Shorts once every day, at the same fixed time each day, so that each update is available by 00:00 UTC (see SC-001). The way sources are collected MUST allow more platforms to be added later without changing what creators see.
 - **FR-002**: System MUST only collect content in ways the source platform permits, and MUST NOT present collected videos as the app's own: every video MUST credit its original creator and link to the original post.
-- **FR-003**: For each collected video, System MUST record its source platform, original link, original creator, caption, topics, hashtags, sound (where the source provides it), length, publish date, view count, like count and the date of collection.
+- **FR-003**: For each collected video, System MUST record its source platform, original link, original creator, caption, topics, hashtags, sound (where the source provides it), length, publish date, view count, like count, comment count and the date of collection. A count the source hides or does not provide (for example, likes hidden or comments turned off by the original creator) MUST be recorded as unknown, not as 0.
 - **FR-004**: System MUST collect only videos published within the last 30 days, so the catalog reflects what is popular now.
 - **FR-005**: System MUST record each video's and each trend's popularity for every daily update and keep at least the last 30 days, so that day-to-day change and 7-day history can be shown.
 - **FR-006**: System MUST treat a daily update that fails, or that returns fewer than half the usual number of videos, as failed, keep the last successful update in use, and record the failure.
@@ -130,7 +130,7 @@ A creator can always see when the content was last updated. If today's update ha
 - **FR-009**: System MUST show videos one at a time, full-screen, in portrait orientation, starting playback automatically.
 - **FR-010**: Creators MUST be able to go to the next video by swiping up and the previous one by swiping down, pause and resume by tapping, and mute or unmute sound. Videos loop when they end.
 - **FR-011**: System MUST prepare the next videos ahead of time so that moving to the next video feels instant (see SC-003).
-- **FR-012**: System MUST show, over each video, the original creator's name, caption, topics, hashtags, sound if known, view and like counts, growth since the previous update and publish date, and offer "Open original".
+- **FR-012**: System MUST show, over each video, the original creator's name, caption, topics, hashtags, sound if known, view, like and comment counts (marked as hidden when unknown), growth since the previous update and publish date, and offer "Open original".
 
 **Recommendations**
 
@@ -169,7 +169,7 @@ A creator can always see when the content was last updated. If today's update ha
 - **Creator (user)**: A content creator using the app. Has chosen niches, a watch history, an "Ideas" list and an interest profile.
 - **Popular video**: A short video collected from a source platform because it is popular. Has its source, original link, original creator, caption, topics, hashtags, sound, length, publish date and availability status.
 - **Daily update**: One daily collection run, with its date, whether it succeeded, and how many videos and trends it collected.
-- **Popularity snapshot**: A video's or trend's popularity figures (such as views and likes) as recorded in one daily update. Comparing snapshots gives growth and "new / rising / falling".
+- **Popularity snapshot**: A video's or trend's popularity figures (views, likes and comments) as recorded in one daily update. Comparing snapshots gives growth and "new / rising / falling".
 - **Trend**: A topic, hashtag or sound that is popular across many videos in a daily update, with its niche and its popularity on each day.
 - **Niche (topic)**: A content category, such as food or fitness, used for onboarding, filtering trends and ordering the feed.
 - **Viewing event**: A record that a creator watched a video, how long they watched relative to the video's length, and when.
@@ -207,5 +207,6 @@ A creator can always see when the content was last updated. If today's update ha
 - Videos are played through YouTube's own player or opened on YouTube, as YouTube's terms require.
 - The main experience is on phones in portrait orientation. A desktop or web browser view, if offered, shows the same screens.
 - Creators sign in with email and password or a common social sign-in. Watch history and interests are kept until the creator resets them or deletes their account.
-- Comments, messaging, following accounts inside the app, uploading or editing videos, in-app video creation tools, ads and analytics of the creator's own accounts are out of scope for this feature.
+- Creators see how much a video gets people interacting through its view, like and comment counts. Share counts are not shown, because YouTube does not provide them; they may be added for a future source platform that does.
+- Reading or writing comments, messaging, following accounts inside the app, uploading or editing videos, in-app video creation tools, ads and analytics of the creator's own accounts are out of scope for this feature.
 - Search across all videos is out of scope. Creators find content through the feed, the "Trends" screen and niche filters.
