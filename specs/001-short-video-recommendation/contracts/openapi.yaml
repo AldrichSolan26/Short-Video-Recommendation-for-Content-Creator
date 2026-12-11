@@ -1,0 +1,1306 @@
+openapi: 3.1.0
+info:
+  title: Trending Shorts for Creators API
+  version: 1.0.0
+  summary: REST API for the daily trending short-video feed for content creators.
+  description: |
+    Backend API (FastAPI) used by the Next.js PWA.
+
+    **Authentication**: every endpoint except `/auth/*`, `GET /niches` and `GET /healthz`
+    requires `Authorization: Bearer <access_token>`. Access tokens are JWTs issued by
+    `/auth/login`, `/auth/register`, `/auth/oauth/google` and `/auth/refresh`
+    (15-minute lifetime). Auth.js v5 in the frontend stores them in its encrypted session.
+
+    **Errors**: every non-2xx response uses the `ErrorResponse` envelope
+    `{error_code, message, details}`. `error_code` values are listed in the `ErrorCode` schema.
+
+    **Times**: all timestamps are ISO 8601 in UTC. Clients convert to local time for display (FR-008).
+
+    **Rate limits**: `429 RATE_LIMITED` with a `Retry-After` header.
+
+    See `../data-model.md` for storage and `../research.md` for algorithms.
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development
+  - url: https://api.example.com/api/v1
+    description: Pilot (placeholder)
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+  - name: me
+  - name: niches
+  - name: feed
+  - name: events
+  - name: trends
+  - name: ideas
+  - name: admin
+  - name: system
+
+paths:
+  # ───────────────────────────── auth ─────────────────────────────
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Create an account with e-mail and password (FR-029, FR-030)
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account created and signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in with e-mail and password (called by the Auth.js Credentials provider)
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/oauth/google:
+    post:
+      tags: [auth]
+      summary: Exchange a verified Google ID token for API tokens (called by the Auth.js Google provider)
+      description: |
+        Creates the user on first sign-in, or links Google to an existing account with the same
+        verified e-mail. New Google users have `terms_accepted_at = null` and must accept the terms
+        with `PATCH /me` before using other endpoints.
+      operationId: oauthGoogle
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoogleOAuthRequest' }
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401': { $ref: '#/components/responses/InvalidCredentials' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate a refresh token and get a new access token
+      operationId: refreshTokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: New token pair. The old refresh token is revoked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke a refresh token (sign out)
+      operationId: logout
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '204': { description: 'Signed out. Always returned, even for unknown tokens.' }
+
+  /auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Request a password reset e-mail
+      operationId: forgotPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '202': { description: 'Accepted. Returned whether or not the e-mail exists.' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Set a new password with a reset token
+      operationId: resetPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string, minLength: 32, maxLength: 128 }
+                new_password: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        '204': { description: 'Password changed. All refresh tokens of the user are revoked.' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  # ───────────────────────────── me ─────────────────────────────
+  /me:
+    get:
+      tags: [me]
+      summary: Current creator's account
+      operationId: getMe
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [me]
+      summary: Update display name or timezone, or accept the terms
+      operationId: updateMe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMeRequest' }
+      responses:
+        '200':
+          description: Updated account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [me]
+      summary: Delete the account and all personal data (FR-031)
+      description: |
+        Deletes the user, niches, interest profile, viewing history, saved ideas and tokens
+        in one transaction and clears all Redis keys of the user. Backups expire within 30 days.
+      operationId: deleteMe
+      parameters:
+        - name: confirm
+          in: query
+          required: true
+          description: Must be `true`; protects against accidental calls.
+          schema: { type: boolean }
+      responses:
+        '204': { description: Account deleted. }
+        '400': { $ref: '#/components/responses/ConfirmationRequired' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/niches:
+    get:
+      tags: [me]
+      summary: The creator's chosen niches
+      operationId: getMyNiches
+      responses:
+        '200':
+          description: Chosen niches and onboarding status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyNiches' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [me]
+      summary: Set (replace) the creator's niches, or skip niche selection (FR-026)
+      operationId: putMyNiches
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutMyNichesRequest' }
+            examples:
+              choose: { value: { niche_ids: [1, 2], skipped: false } }
+              skip: { value: { niche_ids: [], skipped: true } }
+      responses:
+        '200':
+          description: Saved. Open feed sessions are invalidated so the next page uses the new niches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyNiches' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /me/recommendations/reset:
+    post:
+      tags: [me]
+      summary: Reset watch history and learned interests (FR-027)
+      description: |
+        Deletes viewing events, clears the interest profile, the 7-day watch history, the
+        creator blocklist and open feed sessions. Keeps saved ideas and chosen niches.
+      operationId: resetRecommendations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean, const: true }
+      responses:
+        '200':
+          description: Reset done.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reset_at, kept]
+                properties:
+                  reset_at: { type: string, format: date-time }
+                  kept:
+                    type: object
+                    required: [saved_ideas, niches]
+                    properties:
+                      saved_ideas: { type: integer, minimum: 0 }
+                      niches: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/ConfirmationRequired' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ───────────────────────────── niches ─────────────────────────────
+  /niches:
+    get:
+      tags: [niches]
+      summary: Selectable niches for onboarding and filters
+      operationId: listNiches
+      security: []
+      responses:
+        '200':
+          description: Niches in display order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Niche' }
+
+  # ───────────────────────────── feed ─────────────────────────────
+  /feed:
+    get:
+      tags: [feed]
+      summary: Next page of the creator's "For You" feed (FR-013 – FR-020)
+      description: |
+        Returns up to `limit` videos ranked for the creator from the active batch (with fallbacks,
+        see research R-11). Omit `session_id` to start a new feed session; pass the returned
+        `session_id` for following pages so diversity rules carry across pages.
+        Items already served in the session, watched in the last 7 days or from blocked creators
+        are excluded (except in the `rewatch_oldest` fallback tier).
+      operationId: getFeed
+      parameters:
+        - name: session_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        '200':
+          description: A feed page.
+          headers:
+            Server-Timing:
+              description: '`rank;dur=<ms>` — candidate generation, scoring and re-ranking time.'
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/CatalogUnavailable' }
+
+  # ───────────────────────────── events ─────────────────────────────
+  /events/batch:
+    post:
+      tags: [events]
+      summary: Record viewing signals and update the interest profile in-session (FR-014, FR-015, FR-019)
+      description: |
+        Idempotent per `client_event_id`. Processed synchronously: when this call returns,
+        the interest profile, 7-day history, impression counter and creator blocklist are
+        updated, so the next `GET /feed` page reflects them.
+        Clients flush every 5 swipes, every 10 s, on page hide, and immediately after `not_interested`.
+        Saves are recorded by `POST /ideas`, not here.
+      operationId: postEventsBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventsBatchRequest' }
+      responses:
+        '200':
+          description: Events processed (partial success is possible; see `rejected`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventsBatchResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  # ───────────────────────────── trends ─────────────────────────────
+  /trends:
+    get:
+      tags: [trends]
+      summary: Today's trends ranked by decayed popularity (FR-021, FR-022)
+      operationId: listTrends
+      parameters:
+        - name: niche_id
+          in: query
+          required: false
+          description: Filter to one niche. Omit for all niches.
+          schema: { type: integer }
+        - name: kind
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/TrendKind' }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: Trend list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrendList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/CatalogUnavailable' }
+
+  /trends/{trend_id}:
+    get:
+      tags: [trends]
+      summary: One trend with its top videos and 7-day history (FR-023)
+      operationId: getTrend
+      parameters:
+        - name: trend_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: niche_id
+          in: query
+          required: false
+          description: Niche scope for popularity figures. Omit for all niches.
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Trend detail. `top_videos` play in the full-screen feed and ignore the 7-day history rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrendDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────── ideas ─────────────────────────────
+  /ideas:
+    get:
+      tags: [ideas]
+      summary: The creator's saved ideas, newest first (FR-024, FR-025)
+      operationId: listIdeas
+      parameters:
+        - name: item_type
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/IdeaItemType' }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of ideas.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdeaList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [ideas]
+      summary: Save a video or trend (strong positive signal)
+      description: |
+        The server copies the item's current details from the active (or previous) batch into
+        `snapshot_metadata`. Saving the same item twice returns the existing idea with `200`.
+      operationId: createIdea
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateIdeaRequest' }
+      responses:
+        '201':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedIdea' }
+        '200':
+          description: Already saved; existing idea returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedIdea' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /ideas/{idea_id}:
+    parameters:
+      - name: idea_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [ideas]
+      summary: One saved idea
+      operationId: getIdea
+      responses:
+        '200':
+          description: The idea.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedIdea' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [ideas]
+      summary: Add, edit or clear the note
+      operationId: updateIdea
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: [string, 'null']
+                  maxLength: 500
+                  description: '`null` or empty string clears the note.'
+      responses:
+        '200':
+          description: Updated idea.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedIdea' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [ideas]
+      summary: Remove an idea (not treated as a negative signal)
+      operationId: deleteIdea
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────────────────────── admin ─────────────────────────────
+  /admin/health:
+    get:
+      tags: [admin]
+      summary: Daily update status, catalog and usage (FR-032). Requires role `admin`.
+      operationId: getAdminHealth
+      responses:
+        '200':
+          description: Health report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminHealth' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ───────────────────────────── system ─────────────────────────────
+  /healthz:
+    get:
+      tags: [system]
+      summary: Liveness/readiness probe for infrastructure
+      operationId: healthz
+      security: []
+      responses:
+        '200':
+          description: Ready (PostgreSQL and Redis reachable, catalog loaded).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok] }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    BadRequest:
+      description: Malformed request or invalid token in the body.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: INVALID_RESET_TOKEN, message: The reset link is invalid or has expired., details: null }
+    ConfirmationRequired:
+      description: The action needs explicit confirmation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: CONFIRMATION_REQUIRED, message: Confirm this action to continue., details: { field: confirm } }
+    Unauthorized:
+      description: Missing, invalid or expired access token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: TOKEN_EXPIRED, message: Your session has expired., details: null }
+    InvalidCredentials:
+      description: Wrong e-mail/password, or Google token rejected.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: INVALID_CREDENTIALS, message: E-mail or password is incorrect., details: null }
+    Forbidden:
+      description: Authenticated but not allowed (wrong role, or terms not accepted yet).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: TERMS_NOT_ACCEPTED, message: Accept the terms and privacy policy to continue., details: { terms_version: '2026-12' } }
+    NotFound:
+      description: Resource does not exist or is not visible to this user.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: NOT_FOUND, message: Trend not found., details: { resource: trend } }
+    Conflict:
+      description: State conflict (e-mail taken, idea limit reached).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: EMAIL_TAKEN, message: An account with this e-mail already exists., details: null }
+    PayloadTooLarge:
+      description: Too many events in one batch.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: PAYLOAD_TOO_LARGE, message: At most 50 events per batch., details: { max_events: 50 } }
+    ValidationError:
+      description: Request body or parameters failed validation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            error_code: VALIDATION_ERROR
+            message: Request validation failed.
+            details:
+              - { loc: [body, note], msg: String should have at most 500 characters, type: string_too_long }
+    RateLimited:
+      description: Too many requests.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: RATE_LIMITED, message: Too many requests., details: { retry_after_seconds: 12 } }
+    CatalogUnavailable:
+      description: No successful batch exists yet (only before the very first daily update).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: CATALOG_UNAVAILABLE, message: No content is available yet. Please try again later., details: null }
+    ServiceUnavailable:
+      description: A dependency is down.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { error_code: SERVICE_UNAVAILABLE, message: Service temporarily unavailable., details: { redis: down } }
+
+  schemas:
+    # ───────── common ─────────
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - AUTH_REQUIRED
+        - TOKEN_EXPIRED
+        - INVALID_TOKEN
+        - INVALID_CREDENTIALS
+        - EMAIL_TAKEN
+        - INVALID_RESET_TOKEN
+        - TERMS_NOT_ACCEPTED
+        - FORBIDDEN
+        - NOT_FOUND
+        - VIDEO_NOT_IN_CATALOG
+        - CONFLICT
+        - IDEA_LIMIT_REACHED
+        - CONFIRMATION_REQUIRED
+        - PAYLOAD_TOO_LARGE
+        - RATE_LIMITED
+        - CATALOG_UNAVAILABLE
+        - SERVICE_UNAVAILABLE
+        - INTERNAL_ERROR
+
+    ErrorResponse:
+      type: object
+      required: [error_code, message, details]
+      additionalProperties: false
+      properties:
+        error_code: { $ref: '#/components/schemas/ErrorCode' }
+        message:
+          type: string
+          description: Human-readable, safe to show to the user.
+        details:
+          description: Machine-readable context, or `null`. For `VALIDATION_ERROR`, a list of field errors.
+          oneOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: true
+            - type: array
+              items:
+                type: object
+                required: [loc, msg, type]
+                properties:
+                  loc:
+                    type: array
+                    items: { oneOf: [{ type: string }, { type: integer }] }
+                  msg: { type: string }
+                  type: { type: string }
+
+    Freshness:
+      type: object
+      description: How fresh the served data is (FR-008, Story 5).
+      required: [batch_id, batch_date, last_updated_at, is_stale, stale_days, notice]
+      properties:
+        batch_id: { type: string, format: uuid }
+        batch_date:
+          type: string
+          format: date
+          description: UTC day the active batch serves.
+        last_updated_at:
+          type: string
+          format: date-time
+          description: When the active batch was activated (UTC). Shown in the creator's local time.
+        is_stale:
+          type: boolean
+          description: True when `batch_date` is earlier than the current UTC date (today's update failed or has not run).
+        stale_days: { type: integer, minimum: 0 }
+        notice:
+          type: [string, 'null']
+          description: Text to show when stale, e.g. "Showing content from Dec 9 — today's update is not available yet."
+        latest_attempt_status:
+          type: [string, 'null']
+          enum: [running, ready, active, retired, failed, null]
+          description: Status of the most recent batch attempt, if newer than the active batch.
+
+    Niche:
+      type: object
+      required: [id, slug, name]
+      properties:
+        id: { type: integer }
+        slug: { type: string, examples: [food] }
+        name: { type: string, examples: ['Food & Cooking'] }
+
+    # ───────── auth & me ─────────
+    RegisterRequest:
+      type: object
+      required: [email, password, accept_terms, terms_version]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 10, maxLength: 128 }
+        display_name: { type: string, maxLength: 60 }
+        accept_terms: { type: boolean, const: true }
+        terms_version: { type: string, maxLength: 20, examples: ['2026-12'] }
+        timezone: { type: string, maxLength: 64, examples: [Asia/Ho_Chi_Minh] }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1, maxLength: 128 }
+
+    GoogleOAuthRequest:
+      type: object
+      required: [id_token]
+      properties:
+        id_token: { type: string, description: Google OpenID Connect ID token from Auth.js. }
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: Access token lifetime in seconds., examples: [900] }
+
+    AuthResponse:
+      allOf:
+        - $ref: '#/components/schemas/TokenPair'
+        - type: object
+          required: [user]
+          properties:
+            user: { $ref: '#/components/schemas/User' }
+
+    User:
+      type: object
+      required: [id, email, role, onboarding_status, terms_accepted, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        display_name: { type: [string, 'null'] }
+        role: { type: string, enum: [creator, admin] }
+        onboarding_status:
+          type: string
+          enum: [pending, completed, skipped]
+          description: '`pending` → the app shows niche selection (Story 4 scenario 1).'
+        terms_accepted: { type: boolean }
+        terms_version: { type: [string, 'null'] }
+        current_terms_version: { type: string, description: Latest terms version the user must accept. }
+        timezone: { type: [string, 'null'] }
+        auth_providers:
+          type: array
+          items: { type: string, enum: [password, google] }
+        created_at: { type: string, format: date-time }
+
+    UpdateMeRequest:
+      type: object
+      minProperties: 1
+      properties:
+        display_name: { type: [string, 'null'], maxLength: 60 }
+        timezone: { type: string, maxLength: 64 }
+        accepted_terms_version: { type: string, maxLength: 20 }
+
+    MyNiches:
+      type: object
+      required: [niches, onboarding_status]
+      properties:
+        niches:
+          type: array
+          items: { $ref: '#/components/schemas/Niche' }
+        onboarding_status: { type: string, enum: [pending, completed, skipped] }
+
+    PutMyNichesRequest:
+      type: object
+      required: [niche_ids, skipped]
+      properties:
+        niche_ids:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items: { type: integer }
+        skipped:
+          type: boolean
+          description: 'True to skip selection (requires empty `niche_ids`); the feed then uses the cold-start mix (FR-020).'
+
+    # ───────── feed ─────────
+    VideoStats:
+      type: object
+      required: [view_count, like_count, views_gained_24h, growth_pct, captured_at]
+      properties:
+        view_count: { type: integer, format: int64, minimum: 0 }
+        like_count:
+          type: [integer, 'null']
+          format: int64
+          description: '`null` when the creator hides likes.'
+        views_gained_24h:
+          type: integer
+          format: int64
+          description: Views gained since the previous daily update.
+        growth_pct:
+          type: [number, 'null']
+          description: '`views_gained_24h / views at previous update`; `null` on first sighting.'
+        captured_at: { type: string, format: date-time }
+
+    VideoCard:
+      type: object
+      description: Everything shown over/next to a video (FR-012).
+      required: [id, platform, platform_video_id, original_url, embed, creator, title, caption, topics, hashtags, sound, duration_seconds, published_at, stats, thumbnail_url]
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [youtube] }
+        platform_video_id: { type: string }
+        original_url: { type: string, format: uri }
+        embed:
+          type: object
+          required: [provider, video_id]
+          properties:
+            provider: { type: string, enum: [youtube_iframe] }
+            video_id: { type: string }
+        creator:
+          type: object
+          required: [channel_id, name, url]
+          properties:
+            channel_id: { type: string }
+            name: { type: string }
+            url: { type: string, format: uri }
+        title: { type: string }
+        caption: { type: string }
+        topics:
+          type: array
+          items: { $ref: '#/components/schemas/Niche' }
+        primary_topic_id: { type: integer }
+        hashtags:
+          type: array
+          items: { type: string }
+        sound:
+          type: [object, 'null']
+          description: '`null` when the source does not provide sound information (YouTube).'
+          properties:
+            name: { type: string }
+        duration_seconds: { type: integer, minimum: 1, maximum: 180 }
+        published_at: { type: string, format: date-time }
+        thumbnail_url: { type: string, format: uri }
+        stats: { $ref: '#/components/schemas/VideoStats' }
+
+    FeedReason:
+      type: string
+      description: Why the item was chosen (research R-10, R-11).
+      enum: [niche, related_niche, popular, exploration, cold_start, previous_batch, rewatch_oldest]
+
+    FeedItem:
+      type: object
+      required: [feed_item_id, position, reason, batch_id, video, is_saved]
+      properties:
+        feed_item_id:
+          type: string
+          format: uuid
+          description: Echo in events to link a signal to the served item.
+        position: { type: integer, minimum: 0, description: Position within the feed session. }
+        reason: { $ref: '#/components/schemas/FeedReason' }
+        batch_id: { type: string, format: uuid }
+        video: { $ref: '#/components/schemas/VideoCard' }
+        is_saved: { type: boolean }
+
+    FeedPage:
+      type: object
+      required: [session_id, items, freshness, has_more]
+      properties:
+        session_id: { type: string, format: uuid }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/FeedItem' }
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        has_more:
+          type: boolean
+          description: Always true while any fallback tier has candidates.
+        profile_version:
+          type: integer
+          description: Interest profile version used to rank this page.
+
+    # ───────── events ─────────
+    EventType:
+      type: string
+      enum: [impression, view, skip, not_interested, open_original]
+
+    ViewingEvent:
+      type: object
+      required: [client_event_id, type, video_id, occurred_at]
+      properties:
+        client_event_id: { type: string, format: uuid, description: Idempotency key. }
+        type: { $ref: '#/components/schemas/EventType' }
+        video_id: { type: string, format: uuid }
+        feed_item_id: { type: [string, 'null'], format: uuid }
+        surface:
+          type: string
+          enum: [for_you, trend, ideas]
+          default: for_you
+        position: { type: [integer, 'null'], minimum: 0 }
+        occurred_at: { type: string, format: date-time }
+        watch_ms:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 3600000
+          description: Required for `view` and `skip` (`skip` means < 2,000 ms).
+        duration_ms: { type: [integer, 'null'], minimum: 1 }
+        loop_count: { type: integer, minimum: 0, default: 0 }
+        start_latency_ms:
+          type: [integer, 'null']
+          minimum: 0
+          description: Swipe-to-playing time measured by the client (SC-003 monitoring).
+
+    EventsBatchRequest:
+      type: object
+      required: [session_id, events]
+      properties:
+        session_id: { type: string, format: uuid }
+        events:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ViewingEvent' }
+
+    EventsBatchResponse:
+      type: object
+      required: [accepted, duplicates, rejected, profile_version, blocked_channel_ids, refresh_recommended]
+      properties:
+        accepted: { type: integer, minimum: 0 }
+        duplicates: { type: integer, minimum: 0, description: Already-received `client_event_id`s (ignored). }
+        rejected:
+          type: array
+          items:
+            type: object
+            required: [index, error_code, message]
+            properties:
+              index: { type: integer, minimum: 0 }
+              error_code: { $ref: '#/components/schemas/ErrorCode' }
+              message: { type: string }
+        profile_version: { type: integer }
+        blocked_channel_ids:
+          type: array
+          description: |
+            Creators currently blocked for this user (FR-019). The client MUST drop buffered and
+            preloaded items from these channels.
+          items: { type: string }
+        refresh_recommended:
+          type: boolean
+          description: True after a strong signal; the client should discard unplayed items beyond `index + 2` and fetch a new page.
+
+    # ───────── trends ─────────
+    TrendKind:
+      type: string
+      enum: [topic, hashtag, sound]
+
+    TrendLabel:
+      type: string
+      enum: [new, rising, falling]
+
+    TrendSummary:
+      type: object
+      required: [id, kind, key, display_name, niche, rank, popularity_today, ranking_score, label, change_pct, video_count]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TrendKind' }
+        key: { type: string }
+        display_name: { type: string, examples: ['#mealprep'] }
+        niche:
+          description: Niche scope of the figures; `null` = all niches.
+          oneOf:
+            - $ref: '#/components/schemas/Niche'
+            - type: 'null'
+        rank: { type: integer, minimum: 1 }
+        popularity_today:
+          type: integer
+          format: int64
+          description: Sum of views gained since the previous update by videos using this trend.
+        ranking_score: { type: number, description: 7-day time-decayed popularity used for ordering. }
+        label: { $ref: '#/components/schemas/TrendLabel' }
+        change_pct: { type: [number, 'null'], description: '`null` when `label` is `new`.' }
+        video_count: { type: integer, minimum: 1 }
+        preview_thumbnail_url: { type: [string, 'null'], format: uri }
+        is_saved: { type: boolean }
+
+    TrendList:
+      type: object
+      required: [items, freshness, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TrendSummary' }
+        freshness: { $ref: '#/components/schemas/Freshness' }
+        next_cursor: { type: [string, 'null'] }
+
+    TrendHistoryPoint:
+      type: object
+      required: [batch_date, popularity, video_count]
+      properties:
+        batch_date: { type: string, format: date }
+        popularity: { type: integer, format: int64 }
+        video_count: { type: integer }
+
+    TrendDetail:
+      allOf:
+        - $ref: '#/components/schemas/TrendSummary'
+        - type: object
+          required: [history_7d, top_videos, freshness]
+          properties:
+            history_7d:
+              type: array
+              description: One point per successful daily update in the last 7 days, oldest first; fewer when fewer exist (first day = 1 point).
+              maxItems: 7
+              items: { $ref: '#/components/schemas/TrendHistoryPoint' }
+            top_videos:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/VideoCard' }
+            freshness: { $ref: '#/components/schemas/Freshness' }
+
+    # ───────── ideas ─────────
+    IdeaItemType:
+      type: string
+      enum: [video, trend]
+
+    CreateIdeaRequest:
+      type: object
+      required: [item_type]
+      properties:
+        item_type: { $ref: '#/components/schemas/IdeaItemType' }
+        video_id: { type: string, format: uuid, description: Required when `item_type = video`. }
+        trend_id: { type: string, format: uuid, description: Required when `item_type = trend`. }
+        note: { type: [string, 'null'], maxLength: 500 }
+        feed_item_id: { type: [string, 'null'], format: uuid, description: Links the save signal to the served item. }
+        session_id: { type: [string, 'null'], format: uuid }
+      oneOf:
+        - properties: { item_type: { const: video } }
+          required: [video_id]
+        - properties: { item_type: { const: trend } }
+          required: [trend_id]
+
+    VideoSnapshotMetadata:
+      type: object
+      description: Static copy taken at save time (data-model.md § saved_ideas).
+      required: [schema_version, item_type, platform, platform_video_id, original_url, title, creator, captured_at]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        item_type: { type: string, const: video }
+        platform: { type: string }
+        platform_video_id: { type: string }
+        original_url: { type: string, format: uri }
+        title: { type: string }
+        caption: { type: [string, 'null'] }
+        creator:
+          type: object
+          required: [channel_id, name]
+          properties:
+            channel_id: { type: string }
+            name: { type: string }
+            url: { type: [string, 'null'], format: uri }
+        thumbnail_url: { type: [string, 'null'], format: uri }
+        duration_seconds: { type: [integer, 'null'] }
+        published_at: { type: [string, 'null'], format: date-time }
+        hashtags: { type: array, items: { type: string } }
+        topics: { type: array, items: { $ref: '#/components/schemas/Niche' } }
+        sound: { type: [object, 'null'] }
+        stats_at_save:
+          oneOf:
+            - $ref: '#/components/schemas/VideoStats'
+            - type: 'null'
+        batch_id: { type: [string, 'null'], format: uuid }
+        batch_date: { type: [string, 'null'], format: date }
+        captured_at: { type: string, format: date-time }
+        stale_fields:
+          type: array
+          items: { type: string }
+          description: Fields removed or no longer refreshed because the source is unavailable.
+
+    TrendSnapshotMetadata:
+      type: object
+      required: [schema_version, item_type, trend_id, kind, key, display_name, captured_at]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        item_type: { type: string, const: trend }
+        trend_id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TrendKind' }
+        key: { type: string }
+        display_name: { type: string }
+        niche:
+          oneOf:
+            - $ref: '#/components/schemas/Niche'
+            - type: 'null'
+        popularity_at_save: { type: [integer, 'null'], format: int64 }
+        label_at_save: { oneOf: [{ $ref: '#/components/schemas/TrendLabel' }, { type: 'null' }] }
+        change_pct: { type: [number, 'null'] }
+        top_videos:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: [platform_video_id, original_url]
+            properties:
+              platform_video_id: { type: string }
+              original_url: { type: string, format: uri }
+              title: { type: string }
+        batch_date: { type: [string, 'null'], format: date }
+        captured_at: { type: string, format: date-time }
+
+    SavedIdea:
+      type: object
+      required: [id, item_type, note, saved_at, updated_at, source_status, snapshot_metadata]
+      properties:
+        id: { type: string, format: uuid }
+        item_type: { $ref: '#/components/schemas/IdeaItemType' }
+        note: { type: [string, 'null'], maxLength: 500 }
+        saved_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        source_status:
+          type: string
+          enum: [available, not_in_catalog, unavailable]
+          description: |
+            `available` — in today's catalog; `not_in_catalog` — left the daily catalog;
+            `unavailable` — deleted or made private at the source (Story 3 scenario 3).
+        snapshot_metadata:
+          oneOf:
+            - $ref: '#/components/schemas/VideoSnapshotMetadata'
+            - $ref: '#/components/schemas/TrendSnapshotMetadata'
+          discriminator:
+            propertyName: item_type
+            mapping:
+              video: '#/components/schemas/VideoSnapshotMetadata'
+              trend: '#/components/schemas/TrendSnapshotMetadata'
+        current:
+          description: Live card when `source_status = available`, otherwise `null`.
+          oneOf:
+            - $ref: '#/components/schemas/VideoCard'
+            - $ref: '#/components/schemas/TrendSummary'
+            - type: 'null'
+
+    IdeaList:
+      type: object
+      required: [items, next_cursor, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SavedIdea' }
+        next_cursor: { type: [string, 'null'] }
+        total: { type: integer, minimum: 0 }
+
+    # ───────── admin ─────────
+    BatchSummary:
+      type: object
+      required: [id, batch_date, attempt, status, started_at]
+      properties:
+        id: { type: string, format: uuid }
+        batch_date: { type: string, format: date }
+        attempt: { type: integer }
+        status: { type: string, enum: [running, ready, active, retired, failed] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        activated_at: { type: [string, 'null'], format: date-time }
+        video_count: { type: [integer, 'null'] }
+        trend_count: { type: [integer, 'null'] }
+        expected_video_count: { type: [integer, 'null'] }
+        quota_units_used: { type: [integer, 'null'] }
+        failure_reason:
+          type: [string, 'null']
+          enum: [below_threshold, quota_exhausted, source_error, deadline_exceeded, activation_error, internal_error, null]
+        videos_per_niche:
+          type: object
+          additionalProperties: { type: integer }
+
+    AdminHealth:
+      type: object
+      required: [status, generated_at, active_batch, recent_batches, on_time_rate_30d, catalog_cache, database, quota, users, next_scheduled_run]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded, down]
+          description: '`degraded` when the active batch is stale or the cache is out of sync.'
+        generated_at: { type: string, format: date-time }
+        active_batch:
+          oneOf:
+            - $ref: '#/components/schemas/BatchSummary'
+            - type: 'null'
+        recent_batches:
+          type: array
+          description: Attempts from the last 7 days, newest first.
+          items: { $ref: '#/components/schemas/BatchSummary' }
+        on_time_rate_30d:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Share of the last 30 days with a batch active by 00:00 UTC (SC-001).
+        catalog_cache:
+          type: object
+          required: [in_sync, active_batch_id, previous_batch_id, video_count]
+          properties:
+            in_sync: { type: boolean, description: Redis active pointer equals PostgreSQL. }
+            active_batch_id: { type: [string, 'null'], format: uuid }
+            previous_batch_id: { type: [string, 'null'], format: uuid }
+            video_count: { type: integer }
+            redis_used_memory_bytes: { type: integer, format: int64 }
+        database:
+          type: object
+          required: [reachable]
+          properties:
+            reachable: { type: boolean }
+            latency_ms: { type: number }
+        quota:
+          type: object
+          required: [units_used_today, daily_limit]
+          properties:
+            units_used_today: { type: integer }
+            daily_limit: { type: integer, examples: [10000] }
+            quota_day: { type: string, format: date, description: Pacific-time quota day. }
+        users:
+          type: object
+          required: [total, active_now, active_24h, active_7d]
+          properties:
+            total: { type: integer }
+            active_now: { type: integer, description: Distinct users in the last 5 minutes (approximate). }
+            active_24h: { type: integer }
+            active_7d: { type: integer }
+        playback:
+          type: object
+          description: Client-reported swipe-to-play latency over the last 24 h (SC-003).
+          properties:
+            swipe_start_p95_ms: { type: [number, 'null'] }
+            samples: { type: integer }
+        next_scheduled_run: { type: string, format: date-time }
