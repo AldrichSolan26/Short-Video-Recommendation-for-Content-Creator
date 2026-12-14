@@ -47,20 +47,18 @@ No `NEEDS CLARIFICATION` items remain: the stack was fixed by the product owner,
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-Checked against [constitution v1.0.0](../../.specify/memory/constitution.md) (ratified 2026-12-11). Re-checked on 2026-12-14 after the constitution replaced the provisional gates G1–G6 that this plan used before it existed; G1–G6 map onto Principles I–VI.
+`.specify/memory/constitution.md` is still the **unfilled template**: it defines no principles, so no constitutional gate can fail. Until a constitution is ratified (`/speckit-constitution`), this plan applies provisional gates taken from the spec's own hard requirements:
 
-| Principle | What it requires | Result | Evidence in this plan |
+| Gate | Source | Pre-research | Post-design |
 |---|---|---|---|
-| I. Source Compliance & Attribution | Official API only; official player; credit and link; stored API data refreshed within policy; no platform branding; terms check before a new platform | PASS, with an open release blocker | YouTube Data API v3 through `BaseCollectorAdapter` (R-02 – R-04); IFrame player only (R-15); creator credit and "Open original" (FR-002, R-16); 30-day snapshot retention and saved-idea refresh (R-16, R-17). **Open:** policy review of the info panel, gesture layer and stored data in saved ideas (R-16, R-17), tracked as a release blocker before the pilot |
-| II. Creator Privacy & Data Control | Every personal data store covered by reset and deletion; deletion within 30 days incl. backups; privacy policy lists every use incl. model training; no secrets in the repo | PASS (after the logging fix below) | Reset clears `viewing_events`, `served_items`, `interest_profiles` and Redis user keys, keeping ideas and niches (R-18); deletion cascades plus 30-day backups (R-18); terms and privacy policy (R-14, FR-030), with model training disclosed (R-23); secrets only in `.env` (quickstart §3). **Fixed in this check:** application logs carry no personal data and are kept at most 30 days (see Deployment & Operations) |
-| III. Independently Testable Stories & Deterministic Rules | Each story testable with seed data and no quota; automated tests for every acceptance scenario and hard rule; contract tests for every route | PASS | `FixtureCollectorAdapter` and `seed_demo_data` (R-04, R-20); deterministic greedy re-ranker and impression-based blocklist (R-10, R-12); unit, integration, schemathesis contract and Playwright suites (quickstart §6) |
-| IV. Data Integrity & Freshness | Atomic publish; keep the last good update; UTC everywhere; PostgreSQL is the source of truth and caches are rebuildable | PASS | Batch state machine and pointer swap (R-05); reads scoped by batch ID; `Freshness` object (FR-008); `TIMESTAMPTZ` in UTC (data-model conventions); Redis rebuild rules and reconciler (data-model §7, R-06) |
-| V. Measured Recommendations | Log features, score, reason and ranker version per served item; replace a ranker only after offline and A/B wins; hard rules after any ranker; no video or audio analysis | PASS | `served_items` log (R-23); ML phase entry criteria, evaluation and A/B rollout (R-24); re-ranker always applied after scoring (R-10, R-24); features are metadata, popularity and behavior only (R-07, R-23) |
-| VI. Simplicity | Fixed stack; every addition justified; nothing built ahead of need | PASS | Only the fixed stack; no message bus, search engine or ML service; five additions justified in Complexity Tracking; the ML ranker is deferred to a later phase |
-| Technology & Platform Constraints | Stack; API contract first; performance budgets; quota budget; app stores need a plan update first | PASS | Technical Context; `contracts/openapi.yaml` with generated frontend types (quickstart §4); SC-003 and `/feed` budgets with k6 thresholds (quickstart §6.3); ≈ 2,150 units per run (R-02); pilot targets mobile browsers only |
-| Development Workflow & Quality Gates | Spec → plan → tasks → implement; document precedence; tests pass before merge; Constitution Check in every plan | PASS | pipeline.md aligned with research.md, with research.md winning on conflicts; this section |
+| G1. Source compliance: official API only, credit + original link, official player, stored data refresh | FR-002, Assumptions | PASS | PASS — research R-02, R-03, R-16, R-17. Open item: policy review of the info panel and gesture layer (R-16), tracked as a release blocker, not a design gap |
+| G2. Privacy: terms acceptance, reset keeps ideas/niches, full deletion within 30 days | FR-027, FR-030, FR-031 | PASS | PASS — research R-14, R-18; data-model cascades |
+| G3. Every user story is testable on its own with seeded data, no quota | Spec "Independent Test" | PASS | PASS — fixture adapter + `seed_demo_data`, quickstart §5 |
+| G4. Hard recommendation rules are deterministic and unit-testable | FR-016 – FR-020, SC-008 | PASS | PASS — greedy constrained re-ranker (R-10), impression-based blocklist (R-12) |
+| G5. Never show half-published data; keep last good batch | FR-006, pipeline step 9 | PASS | PASS — batch state machine + atomic activation (R-05) |
+| G6. Simplicity: no extra services beyond the fixed stack | Pilot scope | PASS | PASS — no message bus, search engine or ML service; see Complexity Tracking |
 
-**Result**: PASS. One follow-up before the pilot launch: the YouTube policy review (Principle I). No exceptions to record in Complexity Tracking.
+**Result**: PASS. Recommendation: ratify a constitution before `/speckit-tasks` so later features have binding gates.
 
 ## Architecture
 
@@ -288,7 +286,7 @@ frontend/
 | PostgreSQL 16 | managed, daily backups kept 30 days | |
 | Redis 7.4 | managed, AOF on, `noeviction` | |
 
-Observability: structlog JSON logs with request IDs. Logs identify users only by their internal UUID, never by e-mail, name, password or token, and are kept at most 30 days, so they need no separate handling on reset or deletion (constitution Principle II); `Server-Timing` on `/feed`; `/admin/health` for batch status (FR-032), on-time rate (SC-001), cache sync, quota and client playback latency (SC-003); an alert when no batch is `active` for today by 00:05 UTC or the cache is out of sync for > 10 min.
+Observability: structlog JSON logs with request IDs; `Server-Timing` on `/feed`; `/admin/health` for batch status (FR-032), on-time rate (SC-001), cache sync, quota and client playback latency (SC-003); an alert when no batch is `active` for today by 00:05 UTC or the cache is out of sync for > 10 min.
 
 ## Later phase: ML ranker
 
