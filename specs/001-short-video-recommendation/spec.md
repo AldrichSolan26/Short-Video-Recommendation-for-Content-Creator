@@ -1,6 +1,6 @@
 # Feature Specification: Daily Trending Short-Video Feed for Content Creators
 
-**Feature Branch**: `001-short-video-recommendation` (spec folder only; the project is not a git repository yet)
+**Feature**: `001-short-video-recommendation` (spec folder `specs/001-short-video-recommendation/`). Work happens on one git branch per Spec Kit step (for example `feature-speckit.plan`, `feature-speckit.tasks`), merged into `main` through pull requests.
 
 **Created**: 2026-12-08
 
