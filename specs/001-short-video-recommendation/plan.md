@@ -1,6 +1,6 @@
 # Implementation Plan: Daily Trending Short-Video Feed for Content Creators
 
-**Branch**: `001-short-video-recommendation` | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md)
+**Feature**: `001-short-video-recommendation` (one git branch per Spec Kit step, e.g. `feature-speckit.plan`) | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/001-short-video-recommendation/spec.md`, plus [pipeline.md](pipeline.md). Review decisions from the former pending-changes.md are merged into the spec (checklist iterations 5 and 6).
 
@@ -327,7 +327,7 @@ Full decision and rationale: [research.md R-24](research.md#r-24-later-phase-ml-
 
 ## Complexity Tracking
 
-> No constitutional violations (no ratified constitution). The items below are deliberate additions beyond the simplest possible design, recorded for review.
+> No violations of [constitution v1.0.0](../../.specify/memory/constitution.md), so no exceptions are recorded. The items below are deliberate additions beyond the simplest possible design, justified here as Principle VI requires.
 
 | Addition | Why Needed | Simpler Alternative Rejected Because |
 |---|---|---|

@@ -17,9 +17,8 @@ Sync Impact Report
   specs/001-short-video-recommendation/plan.md, plus spec FR-002, FR-006, FR-027,
   FR-030, FR-031 and research R-08, R-23, R-24.
 - Dependent artifacts (not modified by this command):
-  - specs/001-short-video-recommendation/plan.md: ⚠ pending. Its "Constitution Check"
-    still says the constitution is an unfilled template; re-run the check against
-    Principles I–VI (G1–G6 map onto them directly).
+  - specs/001-short-video-recommendation/plan.md: ✅ updated. Its "Constitution Check"
+    was re-run against Principles I–VI on 2026-12-14 (G1–G6 map onto them directly).
   - .specify/templates/plan-template.md, spec-template.md, tasks-template.md: ✅ no change
     needed; they read the constitution at runtime.
 - Deferred TODOs: none.
