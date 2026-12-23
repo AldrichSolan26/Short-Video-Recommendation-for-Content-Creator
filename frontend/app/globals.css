@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+/*
+ * Mobile-first, portrait, full-height layout (spec FR-009 and Assumptions).
+ * Phones get the full screen. Wider screens get the same screens in a centred portrait
+ * column, so desktop shows the same layout as a phone.
+ *
+ * env(safe-area-inset-*) needs `viewport-fit=cover`, set in the root layout's viewport export.
+ */
+
+@theme {
+  --color-feed: #000000;
+  --color-surface: #121212;
+  --color-surface-raised: #1e1e1e;
+  --color-muted: #a3a3a3;
+
+  /* A Short's 9:16 frame: `aspect-short` */
+  --aspect-short: 9 / 16;
+}
+
+@layer base {
+  html {
+    height: 100%;
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--color-feed);
+    color: var(--color-white);
+    /* No pull-to-refresh or scroll chaining; a vertical swipe belongs to the feed. */
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* The app column: the full screen on a phone, a centred 9:16 column on wider screens. */
+@utility app-shell {
+  position: relative;
+  margin-inline: auto;
+  width: 100%;
+  max-width: calc(100dvh * 9 / 16);
+  min-height: 100dvh;
+}
+
+/* A full-height screen that never scrolls the page itself, such as the swipe feed. */
+@utility screen-fixed {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Keep content clear of notches and the home indicator. */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
