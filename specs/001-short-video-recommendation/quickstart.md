@@ -33,7 +33,7 @@ services:
       POSTGRES_DB: shorts
       POSTGRES_USER: shorts
       POSTGRES_PASSWORD: shorts
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U shorts -d shorts"]
@@ -43,7 +43,7 @@ services:
   redis:
     image: redis:7.4-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -51,19 +51,23 @@ services:
       retries: 10
 
   mailpit:            # catches password-reset e-mails locally (UI on :8025)
-    image: axllent/mailpit:latest
-    ports: ["1025:1025", "8025:8025"]
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      retries: 10
 
 volumes:
   pgdata:
   redisdata:
 ```
 
-`noeviction` is deliberate: the active catalog must never be evicted silently (research R-06).
+`noeviction` is deliberate: the active catalog must never be evicted silently (research R-06). Every port is bound to `127.0.0.1`, so the services, with their local-only passwords, are reachable from this computer only and not from the rest of the network.
 
 ```bash
 docker compose up -d
-docker compose ps        # postgres and redis must show "healthy"
+docker compose ps        # postgres, redis and mailpit must show "healthy"
 ```
 
 ---
