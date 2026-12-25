@@ -284,10 +284,11 @@ uv run pytest --cov=app --cov-report=term-missing
 ```bash
 cd backend && uv run python -m scripts.seed_demo_data --reset --days 3 --videos-per-day 600 --niches 8 --users demo
 cd ../frontend
-NEXT_PUBLIC_PLAYER_DRIVER=fake pnpm build && pnpm exec playwright test
+pnpm exec playwright test                                     # builds and starts the app with the fake player
+NEXT_PUBLIC_PLAYER_DRIVER=youtube pnpm exec playwright test   # nightly: @smoke tests only, real player
 ```
 
-Projects: `mobile-chrome` (Pixel 7) and `mobile-safari` (iPhone 14). The `fake` driver makes playback deterministic; a nightly job runs `@smoke` tests with the real YouTube player.
+Projects: `mobile-chrome` (Pixel 7) and `mobile-safari` (iPhone 14). The `fake` driver makes playback deterministic; a nightly job runs `@smoke` tests with the real YouTube player. `playwright.config.ts` builds the app before starting it, because `NEXT_PUBLIC_PLAYER_DRIVER` is fixed at build time; stop any `pnpm dev` server on port 3000 first.
 
 | Spec file | Flow |
 |---|---|

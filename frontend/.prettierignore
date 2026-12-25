@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+build/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+pnpm-lock.yaml
+next-env.d.ts
+
+# Generated files: the API types (pnpm gen:api) and the Serwist service worker (T164).
+src/lib/api/schema.d.ts
+public/sw.js
+public/swe-worker-*.js

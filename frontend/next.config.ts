@@ -13,6 +13,8 @@ if (!(PLAYER_DRIVERS as readonly string[]).includes(playerDriver)) {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Builds a self-contained server in .next/standalone for the Docker image (frontend/Dockerfile).
+  output: "standalone",
   env: {
     NEXT_PUBLIC_PLAYER_DRIVER: playerDriver,
   },
