@@ -1,0 +1,22 @@
+# Keep secrets, local builds and test output out of the image.
+.env
+.env.*
+!.env.example
+
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+*.log
+
+# End-to-end tests and their output are not part of the running app.
+e2e/
+playwright.config.ts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+Dockerfile
+.dockerignore
