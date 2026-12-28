@@ -45,7 +45,7 @@ Web application per [plan.md, Project Structure](plan.md#project-structure): `ba
 - [X] T010 [P] Create `frontend/Dockerfile` for the Next.js production build
 - [X] T011 [P] Configure linting and formatting in `frontend/eslint.config.mjs` and `frontend/.prettierrc`
 - [X] T012 [P] Create `frontend/playwright.config.ts` with projects `mobile-chrome` (Pixel 7) and `mobile-safari` (iPhone 14), a web server started with `NEXT_PUBLIC_PLAYER_DRIVER=fake`, and an `@smoke` tag for nightly runs with the real player (quickstart.md §6.2)
-- [ ] T013 Checkpoint: `docker compose up -d` shows postgres and redis as healthy; `uv sync` in `backend/` and `pnpm install` in `frontend/` succeed; `ruff check backend/app` and `pnpm lint` run cleanly on the empty skeleton (quickstart.md §2–§4)
+- [X] T013 Checkpoint: `docker compose up -d` shows postgres and redis as healthy; `uv sync` in `backend/` and `pnpm install` in `frontend/` succeed; `ruff check backend/app` and `pnpm lint` run cleanly on the empty skeleton (quickstart.md §2–§4)
 
 ---
 
