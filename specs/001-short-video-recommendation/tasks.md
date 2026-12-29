@@ -59,7 +59,7 @@ Web application per [plan.md, Project Structure](plan.md#project-structure): `ba
 
 ### Core infrastructure
 
-- [ ] T014 Implement settings in `backend/app/core/config.py` (pydantic-settings; every variable from T004, `RANKING_WEIGHTS` parsed into the four weights of research.md R-08)
+- [X] T014 Implement settings in `backend/app/core/config.py` (pydantic-settings; every variable from T004, `RANKING_WEIGHTS` parsed into the four weights of research.md R-08)
 - [ ] T015 [P] Implement the injectable UTC clock in `backend/app/core/clock.py`, with an override hook used later by tests and the `freeze-time` dev command (research.md R-20)
 - [ ] T016 [P] Implement structured JSON logging in `backend/app/core/logging.py` (structlog, request IDs; users identified only by internal UUID, never by e-mail, name, password or token; plan.md Observability, constitution Principle II)
 - [ ] T017 Implement `DeclarativeBase`, the UUIDv7 primary-key mixin and `created_at`/`updated_at` mixin in `backend/app/db/base.py`, and the async engine and session factory in `backend/app/db/session.py` (data-model.md Conventions)
