@@ -4,9 +4,11 @@ import secrets
 import time
 import uuid
 from datetime import datetime
+from enum import StrEnum
 from typing import Any, ClassVar
 
 from sqlalchemy import DateTime, MetaData, Text, Uuid, func
+from sqlalchemy.dialects.postgresql import ENUM
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Predictable constraint names, so migrations can refer to them.
@@ -28,6 +30,16 @@ def uuid7() -> uuid.UUID:
     value |= 0b10 << 62  # variant
     value |= secrets.randbits(62)
     return uuid.UUID(int=value)
+
+
+def pg_enum(enum_class: type[StrEnum], name: str) -> ENUM:
+    """Map to a PostgreSQL ENUM that Alembic creates, storing the values, not the member names."""
+    return ENUM(
+        enum_class,
+        name=name,
+        values_callable=lambda members: [member.value for member in members],
+        create_type=False,
+    )
 
 
 class Base(DeclarativeBase):

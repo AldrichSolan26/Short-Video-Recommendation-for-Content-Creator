@@ -5,10 +5,10 @@ from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import ForeignKey, LargeBinary, String, UniqueConstraint
-from sqlalchemy.dialects.postgresql import CITEXT, ENUM
+from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin, pg_enum
 
 
 class UserRole(StrEnum):
@@ -20,16 +20,6 @@ class OnboardingStatus(StrEnum):
     PENDING = "pending"
     COMPLETED = "completed"
     SKIPPED = "skipped"
-
-
-def _pg_enum(enum_class: type[StrEnum], name: str) -> ENUM:
-    """Map to a PostgreSQL ENUM that Alembic creates, storing the values, not the member names."""
-    return ENUM(
-        enum_class,
-        name=name,
-        values_callable=lambda members: [member.value for member in members],
-        create_type=False,
-    )
 
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -45,12 +35,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     password_hash: Mapped[str | None]
     display_name: Mapped[str | None] = mapped_column(String(60))
     role: Mapped[UserRole] = mapped_column(
-        _pg_enum(UserRole, "user_role"),
+        pg_enum(UserRole, "user_role"),
         default=UserRole.CREATOR,
         server_default=UserRole.CREATOR.value,
     )
     onboarding_status: Mapped[OnboardingStatus] = mapped_column(
-        _pg_enum(OnboardingStatus, "onboarding_status"),
+        pg_enum(OnboardingStatus, "onboarding_status"),
         default=OnboardingStatus.PENDING,
         server_default=OnboardingStatus.PENDING.value,
     )
