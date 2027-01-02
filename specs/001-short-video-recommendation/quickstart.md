@@ -85,14 +85,14 @@ Key `.env` values for local, quota-free runs:
 
 | Variable | Local value | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `postgresql+asyncpg://shorts:shorts@localhost:5432/shorts` | |
-| `REDIS_URL` | `redis://localhost:6379/0` | App data |
-| `CELERY_BROKER_URL` | `redis://localhost:6379/1` | |
+| `DATABASE_URL` | `postgresql+asyncpg://shorts:shorts@127.0.0.1:5432/shorts` | |
+| `REDIS_URL` | `redis://127.0.0.1:6379/0` | App data |
+| `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/1` | |
 | `COLLECTOR_ADAPTERS` | `fixture` | Use `FixtureCollectorAdapter`; set `youtube_shorts` only with a real key |
 | `YOUTUBE_API_KEY` | *(empty)* | Not needed locally |
 | `BACKEND_JWT_SECRET` | any 32+ char string | Signs access tokens |
 | `GOOGLE_CLIENT_ID` | *(optional)* | Needed only to test Google sign-in |
-| `SMTP_URL` | `smtp://localhost:1025` | Mailpit |
+| `SMTP_URL` | `smtp://127.0.0.1:1025` | Mailpit |
 | `CORS_ORIGINS` | `http://localhost:3000` | |
 
 ### Seed 3 days of demo data

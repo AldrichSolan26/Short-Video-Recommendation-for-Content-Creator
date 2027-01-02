@@ -510,7 +510,7 @@ Logical DB 0 = application data; DB 1 = Celery broker and results.
 | `feed:session:{session_id}` | HASH | 6 h | `user_id`, `position`, `last_channels` (5), `last_niches` (5), `batch_id` |
 | `feed:session:{session_id}:served` | SET | 6 h | IDs served in this session (no duplicates across pages) |
 | `events:dedupe:{user_id}` | SET | 24 h | Recent `client_event_id`s (fast idempotency before the DB unique index) |
-| `ratelimit:{scope}:{subject}` | STRING | window | Token bucket |
+| `ratelimit:{scope}:{subject}` | STRING | window | Token bucket; `subject` is the SHA-256 of the IP or e-mail address, so the address itself is never stored |
 | `quota:youtube:{pacific_date}` | STRING (INT) | 48 h | Units spent (research R-02) |
 | `active:users:{yyyymmddhhmm/5}` | HyperLogLog | 15 min | Active users per 5-minute window (admin "using the app now") |
 | `lock:ingestion` | STRING | 70 min | Prevents two runs at once |
